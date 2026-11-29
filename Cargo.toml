@@ -25,7 +25,7 @@ assets = [
 ]
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 dirs = "7.0.0"
 # Local reads/index only. Network ops go through the Git CLI so users keep
 # their credential helpers and SSH agents; no TLS/SSH stack needed here.
