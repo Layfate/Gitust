@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # Dev-only, kept on the version Slint already uses so it isn't built twice.
+      # Dev-only (examples/render_icons.rs); bumped by hand.
       - dependency-name: resvg
     groups:
       # One PR for routine patch/minor bumps instead of a dozen.

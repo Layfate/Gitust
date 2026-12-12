@@ -1,4 +1,4 @@
-//! Regenerates the raster logo files from `ui/icons/logo.svg`, the single source:
+//! Regenerates the raster logo files from `assets/logo.svg`, the single source:
 //!
 //!     cargo run --example render_icons
 //!
@@ -43,7 +43,7 @@ fn main() {
         let svg = std::fs::read(root.join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
         usvg::Tree::from_data(&svg, &usvg::Options::default()).unwrap_or_else(|e| panic!("parse {rel}: {e}"))
     };
-    let tree = load("ui/icons/logo.svg");
+    let tree = load("assets/logo.svg");
     let small = load("assets/logo-small.svg");
 
     std::fs::write(root.join("assets/gitust-512.png"), render(&tree, 512)).unwrap();

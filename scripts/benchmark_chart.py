@@ -13,12 +13,12 @@ from pathlib import Path
 
 # Median of 3 runs, Gitust repository open, AMD Ryzen 7 5700X, Windows 11.
 METRICS = [
-    ("Memory", "private bytes", "MB", 267.3, 10.1, "less memory"),
-    ("Memory", "working set", "MB", 365.8, 32.7, "less memory"),
-    ("Size on disk", "app folder vs. one .exe", "MB", 582.4, 16.5, "smaller"),
-    ("Startup", "window visible after launch", "ms", 561, 50, "faster"),
+    ("Memory", "private bytes", "MB", 267.3, 81.6, "less memory"),
+    ("Memory", "working set", "MB", 365.8, 72.4, "less memory"),
+    ("Size on disk", "app folder vs. one .exe", "MB", 582.4, 17.1, "smaller"),
+    ("Startup", "window visible after launch", "ms", 561, 283, "faster"),
 ]
-APPS = ("GitHub Desktop 3.6.7", "Gitust 0.1.0")
+APPS = ("GitHub Desktop 3.6.7", "Gitust (GPUI)")
 SHORT = ("GitHub Desktop", "Gitust")
 
 W = 880

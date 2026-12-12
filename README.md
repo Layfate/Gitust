@@ -5,27 +5,25 @@
 <p align="center"><b>A tiny, performant, 100% native Git &amp; GitHub desktop client, written in Rust.</b><br>
 No Electron, no webview, no Node runtime: one small executable.</p>
 
-<p align="center"><a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="36"></a></p>
-
 <p align="center"><img src="docs/screenshots/changes.png" width="100%" alt="Gitust's Changes view: a syntax-highlighted diff with changed words marked and four lines ticked for staging"></p>
 
 ## Why
 
-GitHub Desktop is pleasant but it ships a browser. Gitust keeps the same everyday flow (see what changed, stage, commit, branch, push) in a native [Slint](https://slint.dev) window that starts fast and idles at ~0% CPU. GitHub is optional: everything local works offline with no account.
+GitHub Desktop is pleasant but it ships a browser. Gitust keeps the same everyday flow (see what changed, stage, commit, branch, push) in a native, GPU-rendered window built with [GPUI](https://www.gpui.rs) (the framework behind the Zed editor) and [GPUI Component](https://github.com/longbridge/gpui-component), that starts fast and idles at ~0% CPU. GitHub is optional: everything local works offline with no account.
 
 ## Gitust vs. GitHub Desktop
 
 > **Test scenario:** both apps open on the same repository (this one) and left idle, on Windows 11 with an AMD Ryzen 7 5700X and 32 GB RAM. Memory and CPU are summed over **all** of each app's processes, measured 20 s after launch over 15 s; median of 3 runs. Reproduce with [`scripts/compare.ps1`](scripts/compare.ps1).
 
-| Metric | GitHub Desktop 3.6.7 (Electron) | Gitust 0.1.0 (native Rust + Slint) | Advantage |
+| Metric | GitHub Desktop 3.6.7 (Electron) | Gitust (native Rust + GPUI) | Advantage |
 |---|---|---|---|
-| **Memory** (private bytes) | 267.3 MB *(across 4 processes)* | **10.1 MB** *(single process)* | ~26× less (−96%) |
-| **Memory** (working set) | 365.8 MB | **32.7 MB** | ~11× less (−91%) |
-| **Size on disk** | 582.4 MB *(app folder)* | **16.5 MB** *(one `.exe`)* | ~35× smaller (−97%) |
-| **Window visible after launch** | 561 ms | **50 ms** | ~11× faster |
-| **Idle CPU** | 0.05% | 0.00% | both idle |
+| **Memory** (private bytes) | 267.3 MB *(across 4 processes)* | **81.6 MB** *(single process)* | ~3.3× less (−69%) |
+| **Memory** (working set) | 365.8 MB | **72.4 MB** | ~5× less (−80%) |
+| **Size on disk** | 582.4 MB *(app folder)* | **17.1 MB** *(one `.exe`)* | ~34× smaller (−97%) |
+| **Window visible after launch** | 561 ms | **283 ms** | ~2× faster |
+| **Idle CPU** | 0.05% | 0.02% | both idle |
 
-<p align="center"><img src="assets/benchmark.svg" alt="Bar charts: Gitust uses 26 times less private memory, 11 times less working set, is 35 times smaller on disk and shows its window 11 times faster than GitHub Desktop"></p>
+<p align="center"><img src="assets/benchmark.svg" alt="Bar charts: Gitust uses 3.3 times less private memory, 5 times less working set, is 34 times smaller on disk and shows its window 2 times faster than GitHub Desktop"></p>
 
 Fair print: "window visible" is when the OS reports a window, and an Electron window can appear before its content has loaded, so the real gap to a usable screen is, if anything, larger. The first (cold) launch took 1,319 ms vs 414 ms. GitHub Desktop is a mature product with features Gitust doesn't have yet; this compares what it costs to keep each one open all day.
 
@@ -84,17 +82,17 @@ Measured with [`scripts/bench.ps1`](scripts/bench.ps1) (release build, small rep
 
 | Measure | Plan budget | Small repo | Large repo¹ |
 |---|---|---|---|
-| Release binary | — | 16.6 MB, single file | |
-| Window visible after launch | < 1 s | 30 ms (158 ms first cold run) | 31 ms |
-| Idle private memory | < 120 MB | **9.8 MB** | **11.7 MB** |
-| Idle working set | — | 32 MB | 34 MB |
-| Idle CPU (10 s) | ~0% | 0% | 0.08% |
+| Release binary | — | 17.1 MB, single file | |
+| Window visible after launch | < 1 s | 291 ms (675 ms first cold run) | |
+| Idle private memory | < 120 MB | **82.8 MB** | |
+| Idle working set | — | 75 MB | |
+| Idle CPU (10 s) | ~0% | 0.01% | |
 | Working-tree status | < 500 ms | — | 70 ms (1,001 changed files) |
 | First page of history (300) | — | — | 27 ms |
 
-¹ Synthetic: 20,000 files, 5,000 commits, 1,001 modified files. Ryzen 7 5700X, 32 GB RAM, NVMe SSD, Windows 11. Git-layer timings from `GITUST_BENCH_REPO=<path> cargo test --release -- --ignored --nocapture bench_repo`.
+¹ Synthetic: 20,000 files, 5,000 commits, 1,001 modified files. Ryzen 7 5700X, 32 GB RAM, NVMe SSD, Windows 11. Git-layer timings from `GITUST_BENCH_REPO=<path> cargo test --release -- --ignored --nocapture bench_repo`. The window figures were measured with the GPUI build on this repository; the large-repo UI figures from the Slint build no longer apply and haven't been re-measured.
 
-The biggest single win is the renderer: Slint's software renderer produces identical output for this UI at ~10 MB of private memory, versus ~88 MB once an OpenGL context and GPU driver are loaded. If you prefer the GPU path (for example, a maximised 4K window), run with `SLINT_BACKEND=winit-femtovg`.
+Most of Gitust's memory and startup time is the GPU: GPUI draws every frame with Direct3D 11 and DirectWrite on Windows (Metal on macOS, Vulkan on Linux), and the driver's share of that is fixed, whatever the window shows. Up to version 0.2 Gitust used Slint's software renderer, which idled at ~10 MB and showed its window in ~50 ms; GPUI costs more of both but scrolls large diffs and histories smoothly at any window size. The GitHub Desktop figures are from the same machine and method, measured with 0.1.0.
 
 These are measurements on one machine, not promises. Run the script on yours.
 
@@ -145,9 +143,9 @@ Gitust checks GitHub once a day for a newer release and, if there is one, shows 
 ## Architecture
 
 ```
-Slint UI (ui/*.slint)  ── callbacks ──▶  App controller (src/app.rs)
-   ▲  AppState global                         │
-   └──── invoke_from_event_loop ◀─────────────┤
+GPUI view (src/ui/)  ──── Intent ─────▶  App controller (src/app/)
+   ▲  AppState (src/ui/state.rs)              │
+   └──── update + wake the window ◀───────────┤
                                               ├─▶ git.rs     libgit2: status, diff, history, branches (read-mostly)
                                               ├─▶ cli.rs     runs the installed git (argv only, no shell)
                                               ├─▶ ops.rs     every repository mutation, tested against real repos
@@ -158,7 +156,7 @@ Slint UI (ui/*.slint)  ── callbacks ──▶  App controller (src/app.rs)
 ```
 
 Design rules:
-- **Slint is only a view.** All state and decisions live in Rust; `ui/state.slint` is the single contract.
+- **The UI is only a view.** All state and decisions live in the controller; `src/ui/state.rs` is the single contract, and the view sends back `Intent`s (`src/app/intent.rs`).
 - **Mutations are serialised** per app through one async lock. Long operations refuse to overlap and can be cancelled; quick ones (stage/unstage) queue.
 - **Local reads use libgit2; writes use the Git CLI.** Commits run your hooks and signing config, staging respects LFS and other filters, and network operations reuse your credential manager and SSH agent. Gitust never needs your Git password.
 - **No shell strings, ever.** Git is invoked with an explicit argv; paths travel over stdin NUL-separated (`--pathspec-from-file`) with `GIT_LITERAL_PATHSPECS=1`.
@@ -182,7 +180,6 @@ Design rules:
 | Portable mode | a file named `portable` next to `gitust.exe` → data in `data\` beside it |
 | `GITUST_DATA_DIR` | Override the data folder (tests, scripts) |
 | `GITUST_GITHUB_CLIENT_ID` | OAuth App client ID for device-flow sign-in |
-| `SLINT_BACKEND` | e.g. `winit-femtovg` to use the OpenGL renderer instead of the default software renderer |
 
 ## Known limitations / next steps
 
@@ -202,8 +199,6 @@ Gitust is licensed under either of
 
 at your option. Unless you explicitly state otherwise, any contribution you submit for inclusion in Gitust is dual licensed as above, without any additional terms or conditions.
 
-The UI is built with [Slint](https://slint.dev), used under its [royalty-free license](https://slint.dev/terms-and-conditions#royalty-free), which asks for attribution: Gitust shows Slint's About panel under **Help → About Gitust**, and the badge below.
+The UI is built with [GPUI](https://www.gpui.rs) and [GPUI Component](https://github.com/longbridge/gpui-component) (both Apache-2.0). Icons are from [Lucide](https://lucide.dev) (ISC, see [`assets/icons/LICENSE-LUCIDE`](assets/icons/LICENSE-LUCIDE)).
 
-<a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="48"></a>
-
-The logo source is [`ui/icons/logo.svg`](ui/icons/logo.svg) (plus [`assets/logo-small.svg`](assets/logo-small.svg) for 16–24 px icons); `cargo run --example render_icons` regenerates the PNG and `.ico`.
+The logo source is [`assets/logo.svg`](assets/logo.svg) (plus [`assets/logo-small.svg`](assets/logo-small.svg) for 16–24 px icons); `cargo run --example render_icons` regenerates the PNG and `.ico`.

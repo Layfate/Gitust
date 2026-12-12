@@ -10,7 +10,7 @@ impl App {
     pub(super) fn save_accounts(&self, accounts: &github::Accounts) {
         let _ = self.db().set("gh_accounts", &accounts.to_json());
         let logins: Vec<SharedString> = accounts.logins.iter().map(sh).collect();
-        self.ui(move |_, st| st.set_gh_accounts(ModelRc::new(VecModel::from(logins))));
+        self.ui(move |st| st.set_gh_accounts(logins));
     }
 
     pub(super) fn gh_restore_session(self: &Arc<Self>) {
@@ -71,7 +71,7 @@ impl App {
                     app.gh_forget(&login);
                     app.fail(e);
                 }
-                Err(_) => app.ui(|_, st| st.set_gh_error("Offline — showing cached data.".into())),
+                Err(_) => app.ui(|st| st.set_gh_error("Offline — showing cached data.".into())),
             }
         });
     }
@@ -89,14 +89,14 @@ impl App {
             s.gh_items.clear();
             s.gh_repos = cached.and_then(|(payload, _)| serde_json::from_str(&payload).ok()).unwrap_or_default();
         }
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_gh_signed_in(true);
             st.set_gh_login(login.into());
             st.set_gh_error("".into());
             st.set_signing_in(false);
             st.set_gh_adding_account(false);
             st.set_device_code("".into());
-            st.set_gh_items(ModelRc::default());
+            st.set_gh_items(Vec::new());
         });
         self.push_gh_repos();
         self.push_account_pin();
@@ -134,11 +134,11 @@ impl App {
             s.gh_loaded.clear();
         }
         let _ = self.db().cache_clear();
-        self.ui(|_, st| {
+        self.ui(|st| {
             st.set_gh_signed_in(false);
             st.set_gh_login("".into());
-            st.set_gh_repos(ModelRc::default());
-            st.set_gh_items(ModelRc::default());
+            st.set_gh_repos(Vec::new());
+            st.set_gh_items(Vec::new());
             st.set_signing_in(false);
             st.set_gh_adding_account(false);
             st.set_device_code("".into());
@@ -167,7 +167,7 @@ impl App {
             !login.is_empty()
                 && self.db().get(&format!("gh_account:{}", r.display())).is_some_and(|p| p.eq_ignore_ascii_case(&login))
         });
-        self.ui(move |_, st| st.set_gh_account_pinned(pinned));
+        self.ui(move |st| st.set_gh_account_pinned(pinned));
     }
 
     /// On opening a repository: switch to the account it is pinned to.
@@ -188,7 +188,7 @@ impl App {
     }
 
     pub(super) fn gh_begin(self: &Arc<Self>) {
-        self.ui(|_, st| {
+        self.ui(|st| {
             st.set_signing_in(true);
             st.set_gh_error("".into());
         });
@@ -197,7 +197,7 @@ impl App {
     pub(super) fn gh_end_with(self: &Arc<Self>, r: Result<()>) {
         if let Err(e) = r {
             let m = format!("{e:#}");
-            self.ui(move |_, st| {
+            self.ui(move |st| {
                 st.set_signing_in(false);
                 st.set_device_code("".into());
                 st.set_gh_error(m.into());
@@ -240,14 +240,14 @@ impl App {
             let r = async {
                 let login = github::DeviceLogin::start(&client_id).await?;
                 let (code, url) = (login.user_code().to_string(), login.verification_uri().to_string());
-                app.ui(move |_, st| {
+                app.ui(move |st| {
                     st.set_device_code(code.into());
                     st.set_device_url(url.into());
                 });
                 let token = tokio::select! {
                     t = login.wait() => t?,
                     _ = cancel.notified() => {
-                        app.ui(|_, st| { st.set_signing_in(false); st.set_device_code("".into()); });
+                        app.ui(|st| { st.set_signing_in(false); st.set_device_code("".into()); });
                         return Ok(());
                     }
                 };
@@ -290,7 +290,7 @@ impl App {
             s.gh_seq += 1;
             (client, tab, key, slug, s.gh_seq)
         };
-        self.ui(|_, st| {
+        self.ui(|st| {
             st.set_gh_loading(true);
             st.set_gh_error("".into());
         });
@@ -323,7 +323,7 @@ impl App {
             }
             .await;
             let latest = app.st().gh_seq == seq;
-            app.ui(move |_, st| {
+            app.ui(move |st| {
                 if latest {
                     st.set_gh_loading(false);
                 }
@@ -337,7 +337,7 @@ impl App {
                 }
                 Err(e) => {
                     let m = format!("{e:#}");
-                    app.ui(move |_, st| st.set_gh_error(m.into()));
+                    app.ui(move |st| st.set_gh_error(m.into()));
                 }
             }
         });
@@ -410,7 +410,7 @@ impl App {
                 })
                 .collect()
         };
-        self.ui(move |_, st| set_model!(st, get_gh_repos, set_gh_repos, items));
+        self.ui(move |st| set_model!(st, get_gh_repos, set_gh_repos, items));
     }
 
     pub(super) fn push_gh_items(&self) {
@@ -438,6 +438,6 @@ impl App {
                 })
                 .collect()
         };
-        self.ui(move |_, st| set_model!(st, get_gh_items, set_gh_items, items));
+        self.ui(move |st| set_model!(st, get_gh_items, set_gh_items, items));
     }
 }

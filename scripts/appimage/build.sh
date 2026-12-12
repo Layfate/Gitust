@@ -66,12 +66,16 @@ ln -s gitust.png "$app/.DirIcon"
 # keymap themselves; src/linux.rs points it here on systems without one.
 mkdir -p "$app/usr/share/X11/xkb"
 echo "Empty on purpose: see use_xkb_stand_in in Gitust's src/linux.rs." > "$app/usr/share/X11/xkb/README"
-# Slint's own fallback font (OFL), for systems with no fonts at all (src/linux.rs).
-slint_common=$(dirname "$(cargo metadata --format-version 1 --locked \
-  | jq -r '.packages[] | select(.name == "i-slint-common") | .manifest_path')")
+# DejaVu Sans and Sans Mono (free license), for systems with no fonts at all
+# (src/linux.rs); installed in the build container by linux.yml.
 mkdir -p "$app/usr/share/fonts/gitust"
-cp "$slint_common/sharedfontique/Inter-VariableFont.ttf" "$slint_common/sharedfontique/Inter-VariableFont.ttf.license" \
-  "$app/usr/share/fonts/gitust/"
+for f in DejaVuSans.ttf DejaVuSans-Bold.ttf DejaVuSansMono.ttf DejaVuSansMono-Bold.ttf; do
+  src=$(find /usr/share/fonts -name "$f" -print -quit)
+  [ -n "$src" ] || { echo "error: $f isn't installed on the build system" >&2; exit 1; }
+  cp "$src" "$app/usr/share/fonts/gitust/"
+done
+lic=$(find /usr/share/doc /usr/share/licenses -path '*dejavu*' -iname 'LICENSE*' -print -quit 2>/dev/null)
+[ -n "$lic" ] && cp "$lic" "$app/usr/share/fonts/gitust/LICENSE-DejaVu"
 # The binary is the entry point, so /proc/self/exe is usr/bin/gitust and
 # src/linux.rs finds usr/lib/fallback next to it. No LD_LIBRARY_PATH: it
 # would leak into the git processes Gitust starts.

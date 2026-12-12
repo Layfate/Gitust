@@ -8,14 +8,14 @@ impl App {
             let s = self.st();
             build_palette(&s, q)
         };
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_palette_index(0);
             set_model!(st, get_palette_items, set_palette_items, items);
         });
     }
 
     pub(super) fn palette_run(self: &Arc<Self>, id: &str) {
-        self.ui(|_, st| st.set_dialog("".into()));
+        self.ui(|st| st.set_dialog("".into()));
         let (kind, arg) = id.split_once(':').unwrap_or((id, ""));
         match kind {
             "repo" => self.open_repo(PathBuf::from(arg), true),
@@ -26,13 +26,13 @@ impl App {
             "clone" => self.show_clone(arg.to_string()),
             "tab" => {
                 let t: i32 = arg.parse().unwrap_or(0);
-                self.ui(move |_, st| st.set_tab(t));
+                self.ui(move |st| st.set_tab(t));
                 self.tab_changed(t);
             }
             "theme" => {
                 let m: i32 = arg.parse().unwrap_or(0);
                 let _ = self.db().set("theme", &m.to_string());
-                self.ui(move |_, st| st.set_theme_mode(m));
+                self.ui(move |st| st.set_theme_mode(m));
             }
             "cmd" => match arg {
                 "open" => self.pick_repo(),
@@ -54,7 +54,7 @@ impl App {
                         let _ = open::that_detached(r);
                     }
                 }
-                "github" => self.ui(|_, st| st.invoke_open_on_github()),
+                "github" => self.open_on_github(),
                 "create-pr" => self.create_pr(),
                 "settings" => self.show_dialog("settings"),
                 "sign-out" => self.gh_sign_out(),

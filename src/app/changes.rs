@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     pub(super) fn push_diff(&self, p: DiffPayload, loading: bool) {
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_diff_loading(loading);
             st.set_diff_title(p.title.into());
             st.set_diff_dir(p.dir.into());
@@ -22,86 +22,69 @@ impl App {
             // The same key means the very same diff (a refresh after unrelated
             // changes): keep the rows, so the scroll position and picked lines stay.
             let same = !p.select_key.is_empty()
-                && st.get_diff_select_key() == p.select_key.as_str()
-                && st.get_diff().row_count() == p.lines.len();
+                && st.diff_select_key.as_str() == p.select_key.as_str()
+                && st.diff.len() == p.lines.len();
             if !same {
-                st.set_diff_select_key(p.select_key.as_str().into());
+                st.set_diff_select_key(p.select_key.as_str().to_string().into());
                 st.set_diff_can_select(!p.select_key.is_empty());
                 st.set_diff_selected_count(0);
                 st.set_diff_anchor(-1);
-                // Fresh model per diff: scroll resets to the top, which is what you want for a new file.
-                let lines: Vec<DiffLine> = p.lines.into_iter().map(Row::into_line).collect();
-                st.set_diff(ModelRc::new(VecModel::from(lines)));
+                // A new diff starts at the top, which is what you want for a new file.
+                st.set_diff(p.lines.into_iter().map(Row::into_line).collect());
+                st.diff_rev += 1;
             }
         });
-    }
-
-    /// Runs `f` on the UI thread's current diff model. Call from the UI thread.
-    pub(super) fn with_diff_model(&self, f: impl FnOnce(&AppState<'_>, &ModelRc<DiffLine>)) {
-        if let Some(ui) = self.ui.upgrade() {
-            let st = ui.global::<AppState>();
-            let model = st.get_diff();
-            f(&st, &model);
-        }
     }
 
     /// Click on a +/- row: toggle it; with Shift, set the range from the last
     /// clicked row to the state that row has.
     pub(super) fn toggle_diff_line(&self, row: i32, shift: bool) {
-        self.with_diff_model(|st, model| {
-            let Some(clicked) = usize::try_from(row).ok().and_then(|i| model.row_data(i)) else { return };
-            if !clicked.selectable {
+        self.ui(|st| {
+            let Some(idx) = usize::try_from(row).ok().filter(|&i| i < st.diff.len()) else { return };
+            if !st.diff[idx].selectable {
                 return;
             }
-            let idx = row as usize;
-            let anchor = usize::try_from(st.get_diff_anchor()).ok().filter(|&a| a < model.row_count());
+            let anchor = usize::try_from(st.diff_anchor).ok().filter(|&a| a < st.diff.len());
             let (range, value) = match anchor {
-                Some(a) if shift => (a.min(idx)..=a.max(idx), model.row_data(a).is_some_and(|r| r.selected)),
+                Some(a) if shift => (a.min(idx)..=a.max(idx), st.diff[a].selected),
                 _ => {
                     st.set_diff_anchor(row);
-                    (idx..=idx, !clicked.selected)
+                    (idx..=idx, !st.diff[idx].selected)
                 }
             };
-            for i in range {
-                if let Some(mut r) = model.row_data(i).filter(|r| r.selectable && r.selected != value) {
+            for r in &mut st.diff[range] {
+                if r.selectable {
                     r.selected = value;
-                    model.set_row_data(i, r);
                 }
             }
-            let count = model.iter().filter(|r| r.selected).count();
+            let count = st.diff.iter().filter(|r| r.selected).count();
             st.set_diff_selected_count(count as i32);
         });
     }
 
     /// The selectable rows of the hunk whose header is at `header_row`, with the diff key.
     pub(super) fn hunk_rows(&self, header_row: i32) -> (String, Vec<usize>) {
-        let mut rows = Vec::new();
-        let mut key = String::new();
-        self.with_diff_model(|st, model| {
-            key = st.get_diff_select_key().to_string();
+        self.read(|st| {
             let start = usize::try_from(header_row).unwrap_or(usize::MAX).saturating_add(1);
-            for i in start..model.row_count() {
-                let Some(r) = model.row_data(i) else { break };
-                if r.kind == git::kind::HUNK || r.kind == git::kind::FILE {
-                    break;
-                }
-                if r.selectable {
-                    rows.push(i);
-                }
-            }
-        });
-        (key, rows)
+            let rows = st
+                .diff
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take_while(|(_, r)| r.kind != git::kind::HUNK && r.kind != git::kind::FILE)
+                .filter(|(_, r)| r.selectable)
+                .map(|(i, _)| i)
+                .collect();
+            (st.diff_select_key.to_string(), rows)
+        })
     }
 
     /// The ticked rows, with the diff key.
     pub(super) fn picked_rows(&self) -> (String, Vec<usize>) {
-        let mut rows = Vec::new();
-        let mut key = String::new();
-        self.with_diff_model(|st, model| {
-            key = st.get_diff_select_key().to_string();
-            rows = model.iter().enumerate().filter(|(_, r)| r.selected).map(|(i, _)| i).collect();
-        });
-        (key, rows)
+        self.read(|st| {
+            let rows = st.diff.iter().enumerate().filter(|(_, r)| r.selected).map(|(i, _)| i).collect();
+            (st.diff_select_key.to_string(), rows)
+        })
     }
 
     pub(super) fn stage_hunk(self: &Arc<Self>, header_row: i32) {
@@ -170,7 +153,7 @@ impl App {
     }
 
     /// Up/Down in the file list. Returns the row index to scroll to.
-    pub(super) fn step_change(self: &Arc<Self>, delta: i32) -> i32 {
+    pub(crate) fn step_change(self: &Arc<Self>, delta: i32) -> i32 {
         let (next, rows) = {
             let s = self.st();
             let Some(sum) = s.summary.as_ref() else { return -1 };
@@ -195,7 +178,7 @@ impl App {
     }
 
     /// Up/Down in the (filtered) history list. Returns the row index to scroll to.
-    pub(super) fn step_commit(self: &Arc<Self>, delta: i32) -> i32 {
+    pub(crate) fn step_commit(self: &Arc<Self>, delta: i32) -> i32 {
         let next = {
             let s = self.st();
             let visible: Vec<&git::CommitInfo> =
@@ -232,7 +215,7 @@ impl App {
         };
         if let Some(c) = change {
             let (p, st) = (c.path.clone(), c.staged);
-            self.ui(move |_, ui| {
+            self.ui(move |ui| {
                 ui.set_selected_path(p.into());
                 ui.set_selected_staged(st);
             });
@@ -294,7 +277,7 @@ impl App {
         self.st().selected_commit = Some(id.clone());
         let seq = self.commit_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let idc = id.clone();
-        self.ui(move |_, st| st.set_selected_commit(idc.into()));
+        self.ui(move |st| st.set_selected_commit(idc.into()));
         let app = self.clone();
         self.spawn(async move {
             let res = blocking(move || git::commit_detail(&git::open(&root)?, &id)).await;

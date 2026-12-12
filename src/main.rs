@@ -16,9 +16,8 @@ mod store;
 mod util;
 mod watch;
 
-slint::include_modules!();
+mod ui;
 
-use slint::ComponentHandle;
 use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
@@ -48,39 +47,13 @@ fn main() -> anyhow::Result<()> {
         store::Store::in_memory()
     })?;
 
-    // Slint's software renderer idles at ~10 MB private memory versus ~90 MB for an
-    // OpenGL context, with identical output for this UI. `SLINT_BACKEND=winit-femtovg`
-    // switches back to the GPU renderer (e.g. for very large HiDPI windows).
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        let _ = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select();
-    }
-
-    let ui = MainWindow::new()?;
-    let app = app::App::new(&ui, rt.handle().clone(), store);
-    app.bind(&ui);
+    let view = ui::state::UiHandle::new();
+    let app = app::App::new(view.clone(), rt.handle().clone(), store);
     // `gitust [path]` opens a repository directly, like `code .`.
     let initial =
         std::env::args_os().nth(1).map(std::path::PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p));
-    app.restore(&ui, initial);
+    ui::run(app, view, initial, started);
 
-    ui.show()?;
-    // CI launch check: prove the window opens and the event loop runs, then quit.
-    let smoke = std::env::var("GITUST_SMOKE_TEST").ok().and_then(|v| v.parse::<u64>().ok());
-    let _smoke_timer = smoke.map(|secs| {
-        let t = slint::Timer::default();
-        let weak = ui.as_weak();
-        t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(secs), move || {
-            let visible = weak.upgrade().is_some_and(|w| w.window().is_visible());
-            log::info(&format!("smoke test: window visible = {visible}"));
-            println!("smoke test: window visible = {visible}");
-            let _ = slint::quit_event_loop();
-        });
-        t
-    });
-    ui.global::<AppState>().set_startup_time(format!("{} ms", started.elapsed().as_millis()).into());
-    slint::run_event_loop()?;
-
-    drop(ui);
     rt.shutdown_timeout(std::time::Duration::from_millis(500));
     Ok(())
 }

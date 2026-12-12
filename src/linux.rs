@@ -96,20 +96,34 @@ fn use_xkb_stand_in(usr: &Path) {
     }
 }
 
-/// Slint's software renderer needs at least one font and only embeds one on
-/// the web, so a system with no fonts (or no fontconfig to find them) would
-/// panic at the first text. Desktops always have fonts; for the rest, the
-/// AppImage carries Inter, the font Slint itself falls back to elsewhere.
+/// GPUI draws text with the system's fonts and embeds none, so a system with
+/// no fonts (or no fontconfig to find them) would show no text. Desktops always
+/// have fonts; for the rest, the AppImage carries DejaVu Sans and DejaVu Sans
+/// Mono, which the window loads at startup when this variable names their folder.
+pub const FALLBACK_FONTS: &str = "GITUST_FALLBACK_FONTS";
+
 fn use_font_stand_in(usr: &Path) {
-    if std::env::var_os("SLINT_DEFAULT_FONT").is_some() || system_has_fonts() {
+    if std::env::var_os(FALLBACK_FONTS).is_some() || system_has_fonts() {
         return;
     }
-    let font = usr.join("share/fonts/gitust/Inter-VariableFont.ttf");
-    if font.is_file() {
+    let dir = usr.join("share/fonts/gitust");
+    if dir.is_dir() {
         // SAFETY: runs before main, while the program has a single thread.
-        unsafe { std::env::set_var("SLINT_DEFAULT_FONT", &font) };
-        note(false, "no system fonts found; using the AppImage's built-in font".into());
+        unsafe { std::env::set_var(FALLBACK_FONTS, &dir) };
+        note(false, "no system fonts found; using the AppImage's built-in fonts".into());
     }
+}
+
+/// The AppImage's fonts, when [`use_font_stand_in`] chose them.
+pub fn fallback_fonts() -> Vec<Vec<u8>> {
+    let Some(dir) = std::env::var_os(FALLBACK_FONTS) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("ttf")))
+        .filter_map(|p| std::fs::read(p).ok())
+        .collect()
 }
 
 /// Whether fontconfig is there and some scalable font is in a folder it reads.

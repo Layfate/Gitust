@@ -32,17 +32,17 @@ impl App {
             .await
             .unwrap_or_default();
             app.st().recents = items.clone();
-            app.ui(move |_, st| set_model!(st, get_recent, set_recent, items));
+            app.ui(move |st| set_model!(st, get_recent, set_recent, items));
         });
     }
 
     pub fn open_repo(self: &Arc<Self>, path: PathBuf, report: bool) {
         let app = self.clone();
         self.spawn(async move {
-            app.ui(|_, st| st.set_repo_loading(true));
+            app.ui(|st| st.set_repo_loading(true));
             let p = path.clone();
             let res = blocking(move || read_repo(&p)).await;
-            app.ui(|_, st| st.set_repo_loading(false));
+            app.ui(|st| st.set_repo_loading(false));
             let (sum, findings) = match res {
                 Ok(s) => s,
                 Err(e) => {
@@ -86,7 +86,7 @@ impl App {
                 }
             }
             let name = sum.name.clone();
-            app.ui(move |_, st| {
+            app.ui(move |st| {
                 st.set_has_repo(true);
                 st.set_selected_path("".into());
                 st.set_selected_commit("".into());
@@ -171,7 +171,7 @@ impl App {
             }
             names.join(", ")
         };
-        self.ui(move |_, st| st.set_untrusted_summary(summary.into()));
+        self.ui(move |st| st.set_untrusted_summary(summary.into()));
     }
 
     pub(super) fn apply_summary(self: &Arc<Self>, sum: git::Summary, opened: bool) {
@@ -200,7 +200,7 @@ impl App {
 
         let rows = change_rows(&sum);
         let now = util::now();
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_repo_name(sum.name.clone().into());
             st.set_repo_path(sum.root.display().to_string().into());
             st.set_branch(sum.branch.clone().into());
@@ -226,7 +226,7 @@ impl App {
         match reselect {
             Some(c) => self.load_file_diff(c, false),
             None => {
-                self.ui(|_, st| st.set_selected_path("".into()));
+                self.ui(|st| st.set_selected_path("".into()));
                 if self.st().tab == 0 {
                     self.push_diff(DiffPayload::default(), false);
                 }

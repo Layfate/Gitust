@@ -20,7 +20,7 @@ impl App {
                 (s.history_gen, s.commits.len())
             }
         };
-        self.ui(|_, st| st.set_commits_loading(true));
+        self.ui(|st| st.set_commits_loading(true));
         let app = self.clone();
         self.spawn(async move {
             let res = blocking(move || git::history(&git::open(&root)?, skip, HISTORY_PAGE)).await;
@@ -43,7 +43,7 @@ impl App {
                     s.commits.extend(page.iter().cloned());
                 }
                 let exhausted = s.commits_exhausted;
-                app.ui(move |_, st| {
+                app.ui(move |st| {
                     st.set_commits_loading(false);
                     st.set_commits_exhausted(exhausted);
                 });
@@ -57,7 +57,7 @@ impl App {
 
     pub(super) fn push_commits(&self) {
         let now = util::now();
-        let items: Vec<(git::CommitInfo, i32, GraphPaths)> = {
+        let items: Vec<(git::CommitInfo, i32, Vec<GraphEdge>)> = {
             let s = self.st();
             // The graph only makes sense for the unfiltered list.
             let (graph, lanes) = if s.history_query.trim().is_empty() {
@@ -76,27 +76,18 @@ impl App {
                 .filter(|(_, c)| commit_matches(c, &s.history_query))
                 .map(|(i, c)| {
                     let (node, paths) = match graph.get(i) {
-                        Some(row) => (row.node as i32, graph_paths(row, lanes)),
+                        Some(row) => (row.node as i32, graph_edges(row, lanes)),
                         None => (0, Vec::new()),
                     };
                     (c.clone(), node, paths)
                 })
                 .collect();
-            self.ui(move |_, st| st.set_graph_lanes(lanes_i));
+            self.ui(move |st| st.set_graph_lanes(lanes_i));
             items
         };
-        self.ui(move |_, st| {
-            let items: Vec<CommitItem> = items
-                .into_iter()
-                .map(|(c, node, paths)| {
-                    let mut item = commit_item(&c, now, node);
-                    item.paths = ModelRc::new(VecModel::from(
-                        paths.into_iter().map(|(d, color)| GraphPath { d: d.into(), color }).collect::<Vec<_>>(),
-                    ));
-                    item
-                })
-                .collect();
-            // Rows hold models (compared by identity), so replace the data in place.
+        self.ui(move |st| {
+            let items: Vec<CommitItem> =
+                items.into_iter().map(|(c, node, edges)| CommitItem { edges, ..commit_item(&c, now, node) }).collect();
             set_model!(st, get_commits, set_commits, items)
         });
     }
@@ -155,36 +146,19 @@ impl App {
                 }))
                 .collect()
         };
-        self.ui(move |_, st| set_model!(st, get_branches, set_branches, items));
+        self.ui(move |st| set_model!(st, get_branches, set_branches, items));
     }
 }
 
 /// Lanes beyond this are clipped; very wide graphs are rare and unreadable anyway.
 pub(super) const MAX_GRAPH_LANES: usize = 8;
 
-/// Must match the History row: lane width × row height, in logical px.
-pub(super) const GRAPH_LANE_W: f32 = 14.0;
-
-pub(super) const GRAPH_ROW_H: f32 = 56.0;
-
-/// SVG path commands and lane colour, one entry per colour in a row.
-pub(super) type GraphPaths = Vec<(String, i32)>;
-
-/// One SVG path per colour for a row's graph edges.
-pub(super) fn graph_paths(row: &crate::graph::Row, lanes: usize) -> GraphPaths {
-    let mut colors: Vec<u16> = row.edges.iter().map(|e| e.color).collect();
-    colors.sort_unstable();
-    colors.dedup();
-    colors
-        .into_iter()
-        .filter_map(|color| {
-            let edges: Vec<&crate::graph::Edge> = row
-                .edges
-                .iter()
-                .filter(|e| e.color == color && (e.from as usize) < lanes && (e.to as usize) < lanes)
-                .collect();
-            (!edges.is_empty()).then(|| (crate::graph::path(&edges, GRAPH_LANE_W, GRAPH_ROW_H), color as i32))
-        })
+/// A row's graph edges, without lanes past the drawn width.
+pub(super) fn graph_edges(row: &crate::graph::Row, lanes: usize) -> Vec<GraphEdge> {
+    row.edges
+        .iter()
+        .filter(|e| (e.from as usize) < lanes && (e.to as usize) < lanes)
+        .map(|e| GraphEdge { from: e.from, to: e.to, top: e.top, color: e.color })
         .collect()
 }
 
@@ -203,7 +177,7 @@ pub(super) fn commit_item(c: &git::CommitInfo, now: i64, node: i32) -> CommitIte
         unpushed: c.unpushed,
         merge: c.merge,
         node,
-        paths: ModelRc::default(),
+        edges: Vec::new(),
     }
 }
 
