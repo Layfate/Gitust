@@ -2107,6 +2107,7 @@ dependencies = [
  "tokio",
  "wayland-backend",
  "winresource",
+ "x11rb",
 ]
 
 [[package]]
@@ -8471,6 +8472,8 @@ dependencies = [
  "as-raw-xcb-connection",
  "gethostname",
  "libc",
+ "libloading",
+ "once_cell",
  "rustix",
  "x11rb-protocol",
  "xcursor",
