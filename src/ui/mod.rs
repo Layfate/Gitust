@@ -240,7 +240,8 @@ pub(crate) fn install_menus(m: &MenuState, cx: &mut App) {
 /// Opens the window and runs until it closes.
 pub fn run(controller: Arc<Controller>, ui: UiHandle, initial: Option<std::path::PathBuf>, started: Instant) {
     gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
-        gpui_component::init(cx);
+        // Before gpui_component::init, which already looks up the UI and mono
+        // fonts: on a system without fonts GPUI panics if none resolves.
         #[cfg(target_os = "linux")]
         {
             let fonts = crate::linux::fallback_fonts();
@@ -251,6 +252,7 @@ pub fn run(controller: Arc<Controller>, ui: UiHandle, initial: Option<std::path:
                 }
             }
         }
+        gpui_component::init(cx);
         bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         // Menu items and shortcuts become intents, wherever focus is.

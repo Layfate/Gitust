@@ -23,6 +23,9 @@ sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
   xvfb icewm xdotool x11-utils imagemagick tesseract-ocr tesseract-ocr-eng \
   desktop-file-utils libfile-mimeinfo-perl appstream file binutils >/dev/null
+# GPUI draws with Vulkan; desktops have a driver, this runner doesn't.
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+  libvulkan1 mesa-vulkan-drivers >/dev/null
 sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq libxkbcommon-x11-0 || true
 if ldconfig -p | grep -q libxkbcommon-x11.so.0; then echo "error: libxkbcommon-x11 is still installed" >&2; exit 1; fi
 echo "libxkbcommon-x11: not installed (the AppImage has to bring it)"
