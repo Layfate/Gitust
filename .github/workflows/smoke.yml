@@ -48,6 +48,11 @@ jobs:
           cat "$GITUST_DATA_DIR/gitust.log" || true
           cp "$GITUST_DATA_DIR/gitust.log" gitust.log || true
           grep -q "window visible = true" out.txt
+          ! grep -q "no text will be rendered" gitust.log
+          # A window that opened but drew nothing is all one color.
+          colors=$(convert screenshot.png -format %k info:)
+          echo "screenshot colors: $colors"
+          [ "$colors" -gt 50 ]
 
       - name: Launch (macOS)
         if: runner.os == 'macOS'
@@ -60,6 +65,7 @@ jobs:
           cat "$GITUST_DATA_DIR/gitust.log" || true
           cp "$GITUST_DATA_DIR/gitust.log" gitust.log || true
           grep -q "window visible = true" out.txt
+          ! grep -q "no text will be rendered" gitust.log
 
       - name: Launch (Windows)
         if: runner.os == 'Windows'
