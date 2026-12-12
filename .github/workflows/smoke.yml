@@ -22,6 +22,8 @@ jobs:
         os: [windows-latest, ubuntu-22.04, macos-latest]
     env:
       GITUST_SMOKE_TEST: "8"
+      # GPUI and its renderers log through the `log` crate; keep their info lines.
+      GITUST_LOG: info
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -43,6 +45,8 @@ jobs:
             sleep 5; import -window root screenshot.png
             wait $pid'
           cat out.txt
+          cat "$GITUST_DATA_DIR/gitust.log" || true
+          cp "$GITUST_DATA_DIR/gitust.log" gitust.log || true
           grep -q "window visible = true" out.txt
 
       - name: Launch (macOS)
@@ -53,6 +57,8 @@ jobs:
           sleep 5; screencapture -x screenshot.png
           wait $pid
           cat out.txt
+          cat "$GITUST_DATA_DIR/gitust.log" || true
+          cp "$GITUST_DATA_DIR/gitust.log" gitust.log || true
           grep -q "window visible = true" out.txt
 
       - name: Launch (Windows)
@@ -71,10 +77,13 @@ jobs:
           # Release builds have no console; the result is in the log file.
           $log = Get-Content "$env:RUNNER_TEMP\data\gitust.log" -Raw
           $log
+          Copy-Item "$env:RUNNER_TEMP\data\gitust.log" gitust.log
           if ($log -notmatch "window visible = true") { exit 1 }
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshot-${{ matrix.os }}
-          path: screenshot.png
+          path: |
+            screenshot.png
+            gitust.log
