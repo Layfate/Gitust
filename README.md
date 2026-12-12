@@ -2,7 +2,7 @@
 
 <h1 align="center">Gitust</h1>
 
-<p align="center"><b>A tiny, performant, 100% native Git &amp; GitHub desktop client, written in Rust.</b><br>
+<p align="center"><b>A fast, GPU-accelerated, 100% native Git &amp; GitHub desktop client, written in Rust.</b><br>
 No Electron, no webview, no Node runtime: one small executable.</p>
 
 <p align="center"><img src="docs/screenshots/changes.png" width="100%" alt="Gitust's Changes view: a syntax-highlighted diff with changed words marked and four lines ticked for staging"></p>
@@ -25,7 +25,7 @@ GitHub Desktop is pleasant but it ships a browser. Gitust keeps the same everyda
 
 <p align="center"><img src="assets/benchmark.svg" alt="Bar charts: Gitust uses 3.3 times less private memory, 5 times less working set, is 34 times smaller on disk and shows its window 2 times faster than GitHub Desktop"></p>
 
-Fair print: "window visible" is when the OS reports a window, and an Electron window can appear before its content has loaded, so the real gap to a usable screen is, if anything, larger. The first (cold) launch took 1,319 ms vs 414 ms. GitHub Desktop is a mature product with features Gitust doesn't have yet; this compares what it costs to keep each one open all day.
+Fair print: "window visible" is when the OS reports a window, and an Electron window can appear before its content has loaded, so the real gap to a usable screen is, if anything, larger. The first (cold) launch took 1,319 ms vs 675 ms. GitHub Desktop is a mature product with features Gitust doesn't have yet; this compares what it costs to keep each one open all day.
 
 ## Features
 
@@ -55,7 +55,7 @@ Fair print: "window visible" is when the OS reports a window, and an Electron wi
 
 **Workflow**
 - Command palette (**Ctrl+P**): fuzzy-search commands, repositories, branches and your GitHub repos
-- Native menu bar with shortcuts, right-click context menus
+- Menu bar with shortcuts (the system's on macOS, in the window on Windows and Linux), right-click context menus
 - Resizable file and commit lists, arrow-key navigation
 - Light / dark / follow-system theme; remembers window size, panel widths, last repository and settings
 - Opens your terminal or file manager at the repository
@@ -92,14 +92,14 @@ Measured with [`scripts/bench.ps1`](scripts/bench.ps1) (release build, small rep
 
 ¹ Synthetic: 20,000 files, 5,000 commits, 1,001 modified files. Ryzen 7 5700X, 32 GB RAM, NVMe SSD, Windows 11. Git-layer timings from `GITUST_BENCH_REPO=<path> cargo test --release -- --ignored --nocapture bench_repo`. The window figures were measured with the GPUI build on this repository; the large-repo UI figures from the Slint build no longer apply and haven't been re-measured.
 
-Most of Gitust's memory and startup time is the GPU: GPUI draws every frame with Direct3D 11 and DirectWrite on Windows (Metal on macOS, Vulkan on Linux), and the driver's share of that is fixed, whatever the window shows. Up to version 0.2 Gitust used Slint's software renderer, which idled at ~10 MB and showed its window in ~50 ms; GPUI costs more of both but scrolls large diffs and histories smoothly at any window size. The GitHub Desktop figures are from the same machine and method, measured with 0.1.0.
+Most of Gitust's memory and startup time is the GPU: GPUI draws every frame with Direct3D 11 and DirectWrite on Windows (Metal on macOS, Vulkan on Linux), and the driver's share of that is fixed, whatever the window shows. Up to version 0.2.1 Gitust used Slint's software renderer, which idled at ~10 MB and showed its window in ~50 ms; GPUI costs more of both but scrolls large diffs and histories smoothly at any window size. The GitHub Desktop figures are from the same machine and method, measured with 0.1.0.
 
 These are measurements on one machine, not promises. Run the script on yours.
 
 How it stays light:
 - The UI thread never touches Git, disk or network. Work runs on a 2-thread Tokio runtime plus a blocking pool; results are pushed to the UI as immutable snapshots, and stale results are dropped by sequence number.
 - Nothing polls. The watcher ignores `.git` internals except the refs that matter, and skips any path Git ignores (so `cargo build` or `npm install` don't cause refresh storms). Refreshes coalesce.
-- Lists are virtualised and models are updated in place, so scroll position survives refreshes.
+- Every list is virtualised (only the rows on screen are drawn), and scroll position survives refreshes.
 - History walks by time (not topological order) so the first page of a huge repository arrives immediately.
 - GitHub data loads only when its tab is visible and is reused for 3 minutes.
 
@@ -112,7 +112,7 @@ cargo run --release              # or: cargo run --release -- path/to/repo
 cargo test
 ```
 
-Linux also needs `libfontconfig1-dev libxkbcommon-dev`.
+Linux also needs `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan1`.
 
 ### Enabling “Sign in with your browser” (device flow)
 
@@ -131,7 +131,7 @@ The other two sign-in methods (GitHub CLI session, personal access token) work w
 | Platform | Files |
 |---|---|
 | Windows | `…-windows-x64.msi` (installs to Program Files with a Start-menu shortcut; newer versions upgrade in place) · `…-windows-x64-portable.zip` (unzip and run; the `portable` file keeps settings in a `data` folder next to `gitust.exe`) |
-| Linux *(preview)* | `.deb` · `.AppImage` · `.tar.gz` (x86_64, built on Ubuntu 22.04) |
+| Linux *(preview)* | `.deb` · `.AppImage` · `.tar.gz` (x86_64, built against glibc 2.28, so Debian 10, Ubuntu 18.10, RHEL 8 or newer) |
 | macOS *(preview)* | `.dmg` with a universal `Gitust.app` (Apple Silicon + Intel) |
 
 Linux and macOS builds pass the full test suite in CI, and every push launches the real app on all three systems and checks its window opens (`.github/workflows/smoke.yml`, with screenshots), but they haven't had daily use yet. Nothing is code-signed yet, so Windows SmartScreen warns on first run and macOS needs right-click → Open the first time.
@@ -187,6 +187,7 @@ Design rules:
 - GitHub.com only (no Enterprise host setting)
 - Opens your system terminal rather than embedding one
 - No built-in merge editor: conflicts can be resolved by taking one side whole, otherwise in your editor
+- Needs a GPU driver with Direct3D 11 (Windows), Metal (macOS) or Vulkan (Linux); virtual machines without graphics acceleration may not open the window
 - Developed and tested on Windows 11. Linux and macOS builds pass the tests and a launch test in CI and ship with each release, but haven't had daily use yet
 - Releases aren't code-signed yet; updates are announced, not installed automatically
 

@@ -1047,7 +1047,7 @@ impl MainView {
                     .max_w(px(520.))
                     .text_center()
                     .text_color(p.muted)
-                    .child("A tiny, native Git & GitHub client. Open a local repository or clone one to get started."),
+                    .child("A fast, native Git & GitHub client. Open a local repository or clone one to get started."),
             )
             .child(
                 div()

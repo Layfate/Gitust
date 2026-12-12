@@ -6,15 +6,15 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <name>Gitust</name>
-  <summary>Tiny, native Git and GitHub client</summary>
+  <summary>Fast, native Git and GitHub client</summary>
   <developer id="io.github.Layfate">
     <name>Layfate</name>
   </developer>
   <description>
     <p>
       Gitust keeps the everyday Git flow (see what changed, stage files, hunks or lines,
-      commit, branch, push) in a native window that starts fast and idles at about 10 MB of memory.
-      No Electron, no web view: one small executable.
+      commit, branch, push) in a native, GPU-rendered window that starts fast and stays idle
+      when you aren't using it. No Electron, no web view: one small executable.
     </p>
     <p>
       Everything local works offline and without an account. Signing in to GitHub adds your
