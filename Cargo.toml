@@ -52,6 +52,9 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "process", 
 [target.'cfg(target_os = "linux")'.dependencies]
 # dlopen for the AppImage's bundled window system libraries (src/linux.rs).
 libc = "0.2.191"
+# GPUI's Wayland client, loaded with dlopen like the other window system
+# libraries, so the binary still starts on X11-only systems (AppImage check).
+wayland-backend = { version = "0.3.17", features = ["dlopen"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
