@@ -55,6 +55,9 @@ libc = "0.2.191"
 # GPUI's Wayland client, loaded with dlopen like the other window system
 # libraries, so the binary still starts on X11-only systems (AppImage check).
 wayland-backend = { version = "0.3.17", features = ["dlopen"] }
+# libgit2's zlib built in, even when the build machine has zlib headers
+# (the Linux build installs them for GPUI's font libraries).
+libz-sys = { version = "1.1.33", features = ["static"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
