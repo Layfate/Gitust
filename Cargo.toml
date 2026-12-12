@@ -3,7 +3,7 @@ name = "gitust"
 version = "0.2.1"
 edition = "2024"
 description = "A tiny, performant, 100% native Git & GitHub desktop client"
-keywords = ["git", "github", "desktop", "slint", "gui"]
+keywords = ["git", "github", "desktop", "gpui", "gui"]
 categories = ["development-tools", "gui"]
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -27,38 +27,38 @@ assets = [
 [dependencies]
 anyhow = "1.0.105"
 dirs = "7.0.0"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 # Local reads/index only. Network ops go through the Git CLI so users keep
 # their credential helpers and SSH agents; no TLS/SSH stack needed here.
 git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
+# The UI: GPUI (Zed's GPU-accelerated framework) and GPUI Component. GPUI is
+# pre-1.0, so these stay pinned to the exact release gpui-component was built against.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+gpui-component = "=0.13.0"
+gpui-kit-assets = "=0.13.0"
 http = "1"
 keyring = "4.2.0"
 notify-debouncer-mini = { version = "0.7.0", default-features = false }
 octocrab = { version = "0.54.9", default-features = false, features = ["default-client", "follow-redirect", "retry", "rustls", "rustls-ring", "timeout"] }
 open = "5.4.5"
+paste = "1"
 rfd = "0.18.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-slint = { version = "1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "process", "io-util", "macros", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Slint already uses fontique; this only switches it to load fontconfig with
-# dlopen instead of linking it, so a system without fontconfig still starts
-# (with Slint's built-in font) instead of failing to load the binary.
-fontique = { version = "0.12.0", features = ["fontconfig-dlopen"] }
 # dlopen for the AppImage's bundled window system libraries (src/linux.rs).
 libc = "0.2.191"
-
-[build-dependencies]
-slint-build = "1.19.0"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
 
 [dev-dependencies]
 tempfile = "3"
-# Only for `cargo run --example render_icons` (already in the tree via Slint).
+# Only for `cargo run --example render_icons`.
 resvg = { version = "0.49.0", default-features = false }
 
 [profile.release]
@@ -75,6 +75,6 @@ opt-level = 3
 [profile.release.package.libsqlite3-sys]
 opt-level = 3
 
-# Fast debug builds while keeping dependencies optimised (git2/sqlite/slint are hot paths).
+# Fast debug builds while keeping dependencies optimised (git2/sqlite/gpui are hot paths).
 [profile.dev.package."*"]
 opt-level = 2

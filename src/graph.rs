@@ -113,23 +113,19 @@ pub fn layout<S: AsRef<str>>(commits: &[(S, Vec<S>)]) -> (Vec<Row>, usize) {
     (rows, width)
 }
 
-/// SVG path commands for a row's edges in one colour, in a viewbox of
-/// `lane_w × row_h` per lane. Lines are straight; lane changes are S-curves.
-pub fn path(edges: &[&Edge], lane_w: f32, row_h: f32) -> String {
+/// The cubic Bézier for one edge, as start, two control points and end, in a
+/// row of `lane_w` per lane × `row_h`. Lines are straight; lane changes are S-curves.
+pub fn segment(e: &Edge, lane_w: f32, row_h: f32) -> [(f32, f32); 4] {
     let x = |lane: u16| lane as f32 * lane_w + lane_w / 2.0;
     let mid = row_h / 2.0;
-    let mut d = String::new();
-    for e in edges {
-        let (y1, y2) = if e.top { (0.0, mid) } else { (mid, row_h) };
-        let (x1, x2) = (x(e.from), x(e.to));
-        if e.from == e.to {
-            d.push_str(&format!("M {x1} {y1} L {x2} {y2} "));
-        } else {
-            let c = (y1 + y2) / 2.0;
-            d.push_str(&format!("M {x1} {y1} C {x1} {c} {x2} {c} {x2} {y2} "));
-        }
+    let (y1, y2) = if e.top { (0.0, mid) } else { (mid, row_h) };
+    let (x1, x2) = (x(e.from), x(e.to));
+    if e.from == e.to {
+        [(x1, y1), (x1, y1), (x2, y2), (x2, y2)]
+    } else {
+        let c = (y1 + y2) / 2.0;
+        [(x1, y1), (x1, c), (x2, c), (x2, y2)]
     }
-    d.trim_end().to_string()
 }
 
 #[cfg(test)]
@@ -200,10 +196,10 @@ mod tests {
     }
 
     #[test]
-    fn path_commands() {
+    fn segments() {
         let e = Edge { from: 0, to: 1, top: false, color: 1 };
-        assert_eq!(path(&[&e], 12.0, 56.0), "M 6 28 C 6 42 18 42 18 56");
+        assert_eq!(segment(&e, 12.0, 56.0), [(6.0, 28.0), (6.0, 42.0), (18.0, 42.0), (18.0, 56.0)]);
         let s = Edge { from: 1, to: 1, top: true, color: 1 };
-        assert_eq!(path(&[&s], 12.0, 56.0), "M 18 0 L 18 28");
+        assert_eq!(segment(&s, 12.0, 56.0), [(18.0, 0.0), (18.0, 0.0), (18.0, 28.0), (18.0, 28.0)]);
     }
 }

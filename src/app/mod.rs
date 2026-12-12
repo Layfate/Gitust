@@ -1,5 +1,6 @@
 //! Application controller. Owns state, runs every blocking or network task on
-//! the Tokio runtime, and pushes immutable snapshots to the Slint UI thread.
+//! the Tokio runtime, and writes the results into the view state
+//! ([`crate::ui::state::AppState`]), which wakes the window to redraw.
 //!
 //! Rules: the UI thread never touches git/network/disk; repository mutations
 //! are serialised by `op_lock`; stale async results are dropped via sequence
@@ -10,14 +11,14 @@ use crate::git::{self, FileChange};
 use crate::github;
 use crate::ops::{self, GitFailure, blocking, git_ok};
 use crate::store::Store;
+use crate::ui::state::{
+    AppState, BranchItem, ChangeRow, CommitItem, DiffLine, GhItem, GhRepoItem, GraphEdge, PaletteItem, RepoItem, Seg,
+    UiHandle,
+};
 use crate::util;
 use crate::watch::{self, RepoWatcher};
-use crate::{
-    AppState, BranchItem, ChangeRow, CommitItem, DiffLine, GhItem, GhRepoItem, GraphPath, MainWindow, PaletteItem,
-    RepoItem, Seg,
-};
 use anyhow::{Result, anyhow};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+use gpui::SharedString;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -30,8 +31,7 @@ const GH_STALE_SECS: i64 = 180;
 
 // ───────────────────────────── state ─────────────────────────────
 
-/// One diff row in thread-safe form; becomes a Slint `DiffLine` on the UI thread
-/// (Slint models are single-threaded, so the payload can't hold them).
+/// One diff row as the controller keeps it; becomes a view `DiffLine` when shown.
 #[derive(Clone, Default)]
 struct Row {
     kind: i32,
@@ -51,16 +51,7 @@ impl Row {
             text: self.text,
             selectable: self.selectable,
             selected: false,
-            segs: if self.segs.is_empty() {
-                ModelRc::default()
-            } else {
-                ModelRc::new(VecModel::from(
-                    self.segs
-                        .into_iter()
-                        .map(|g| Seg { text: g.text.into(), tok: g.tok as i32, emph: g.emph })
-                        .collect::<Vec<_>>(),
-                ))
-            },
+            segs: self.segs.into_iter().map(|g| Seg { text: g.text.into(), tok: g.tok as i32, emph: g.emph }).collect(),
         }
     }
 }
@@ -202,7 +193,7 @@ struct State {
 }
 
 pub struct App {
-    ui: Weak<MainWindow>,
+    view: UiHandle,
     rt: tokio::runtime::Handle,
     store: Mutex<Store>,
     state: Mutex<State>,
@@ -214,24 +205,10 @@ pub struct App {
     refresh_again: AtomicBool,
 }
 
-/// Replace a model's rows in place (keeps scroll position) or create it.
-fn sync_model<T: Clone + PartialEq + 'static>(current: ModelRc<T>, new: Vec<T>) -> Option<ModelRc<T>> {
-    if let Some(vm) = current.as_any().downcast_ref::<VecModel<T>>() {
-        let same = vm.row_count() == new.len() && vm.iter().zip(new.iter()).all(|(a, b)| &a == b);
-        if !same {
-            vm.set_vec(new);
-        }
-        None
-    } else {
-        Some(ModelRc::new(VecModel::from(new)))
-    }
-}
-
+/// Replaces a list in the view state (its scroll position is the view's and stays).
 macro_rules! set_model {
     ($st:expr, $get:ident, $set:ident, $v:expr) => {
-        if let Some(m) = sync_model($st.$get(), $v) {
-            $st.$set(m);
-        }
+        $st.$set($v)
     };
 }
 
@@ -283,12 +260,12 @@ fn encode_branch(b: &str) -> String {
 }
 
 impl App {
-    pub fn new(ui: &MainWindow, rt: tokio::runtime::Handle, store: Store) -> Arc<Self> {
+    pub fn new(view: UiHandle, rt: tokio::runtime::Handle, store: Store) -> Arc<Self> {
         let clone_root = store.get("clone_root").map(PathBuf::from).unwrap_or_else(|| {
             dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir).join("GitHub")
         });
         Arc::new(Self {
-            ui: ui.as_weak(),
+            view,
             rt,
             store: Mutex::new(store),
             state: Mutex::new(State { clone_root, gh_this_repo: true, ..Default::default() }),
@@ -313,15 +290,15 @@ impl App {
         self.st().repo.clone()
     }
 
-    /// Run `f` on the UI thread with the window and its AppState global.
-    fn ui(&self, f: impl FnOnce(&MainWindow, &AppState<'_>) + Send + 'static) {
-        let w = self.ui.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = w.upgrade() {
-                let st = ui.global::<AppState>();
-                f(&ui, &st);
-            }
-        });
+    /// Changes the view state and wakes the window. Callable from any thread;
+    /// never call it while `f` would take the controller's own `st()` lock.
+    fn ui(&self, f: impl FnOnce(&mut AppState)) {
+        self.view.update(f);
+    }
+
+    /// Reads the view state (e.g. what the user typed).
+    fn read<R>(&self, f: impl FnOnce(&AppState) -> R) -> R {
+        f(&self.view.lock())
     }
 
     fn spawn(&self, f: impl Future<Output = ()> + Send + 'static) {
@@ -330,7 +307,7 @@ impl App {
 
     fn info(&self, msg: impl Into<String>) {
         let m = msg.into();
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_status_text(m.into());
             st.set_status_error(false);
         });
@@ -342,7 +319,7 @@ impl App {
             None => (format!("{e:#}"), format!("{e:?}")),
         };
         crate::log::error(&format!("{summary}\n{detail}"));
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_status_text(summary.into());
             st.set_error_detail(detail.into());
             st.set_status_error(true);
@@ -351,53 +328,43 @@ impl App {
 
     // ───────────────────────── startup / wiring ─────────────────────────
 
+    /// The window size saved last time (logical px, if sensible) and whether it was maximized.
+    pub fn window_geometry(&self) -> (Option<(f32, f32)>, bool) {
+        let db = self.db();
+        let w = db.get("win_w").and_then(|v| v.parse::<f32>().ok());
+        let h = db.get("win_h").and_then(|v| v.parse::<f32>().ok());
+        let size = match (w, h) {
+            (Some(w), Some(h)) if w >= 900.0 && h >= 560.0 => Some((w, h)),
+            _ => None,
+        };
+        (size, db.get("win_max").as_deref() == Some("1"))
+    }
+
     /// `initial` (from the command line) wins over the last opened repository.
-    pub fn restore(self: &Arc<Self>, ui: &MainWindow, initial: Option<PathBuf>) {
-        let st = ui.global::<AppState>();
-        let (theme, last_repo, w, h, maximized) = {
+    pub fn restore(self: &Arc<Self>, initial: Option<PathBuf>) {
+        let (theme, last_repo, widths) = {
             let db = self.db();
+            let width = |key: &str| db.get(key).and_then(|v| v.parse::<f32>().ok()).map(|w| w.clamp(260.0, 720.0));
             (
                 db.get("theme").and_then(|v| v.parse().ok()).unwrap_or(0),
                 db.get("last_repo"),
-                db.get("win_w").and_then(|v| v.parse::<f32>().ok()),
-                db.get("win_h").and_then(|v| v.parse::<f32>().ok()),
-                db.get("win_max").as_deref() == Some("1"),
+                (width("changes_width"), width("history_width")),
             )
         };
-        st.set_theme_mode(theme);
-        {
-            let db = self.db();
-            let width = |key: &str| db.get(key).and_then(|v| v.parse::<f32>().ok()).map(|w| w.clamp(260.0, 720.0));
-            if let Some(w) = width("changes_width") {
+        let clone_root = self.st().clone_root.display().to_string();
+        self.ui(move |st| {
+            st.set_theme_mode(theme);
+            if let Some(w) = widths.0 {
                 st.set_changes_width(w);
             }
-            if let Some(w) = width("history_width") {
+            if let Some(w) = widths.1 {
                 st.set_history_width(w);
             }
-        }
-        st.set_version(env!("CARGO_PKG_VERSION").into());
-        st.set_clone_root(self.st().clone_root.display().to_string().into());
-        st.set_device_flow_available(github::device_client_id().is_some());
-        st.set_status_text("Ready".into());
-        if let (Some(w), Some(h)) = (w, h)
-            && w >= 900.0
-            && h >= 560.0
-        {
-            ui.window().set_size(slint::LogicalSize::new(w, h));
-        }
-        if maximized {
-            ui.window().set_maximized(true);
-        }
-        ui.global::<crate::T>().set_mono(
-            if cfg!(windows) {
-                "Consolas"
-            } else if cfg!(target_os = "macos") {
-                "Menlo"
-            } else {
-                "DejaVu Sans Mono"
-            }
-            .into(),
-        );
+            st.set_version(env!("CARGO_PKG_VERSION").into());
+            st.set_clone_root(clone_root.into());
+            st.set_device_flow_available(github::device_client_id().is_some());
+            st.set_status_text("Ready".into());
+        });
 
         self.push_recents();
         match initial {
@@ -416,7 +383,7 @@ impl App {
                 db.get("update_last").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
             )
         };
-        st.set_update_check(enabled);
+        self.ui(move |st| st.set_update_check(enabled));
         if enabled && util::now() - last > 86_400 {
             self.check_updates(false);
         }
@@ -434,7 +401,7 @@ impl App {
                         Some((tag, url)) => {
                             let version = tag.trim_start_matches('v').to_string();
                             crate::log::info(&format!("update available: {version}"));
-                            app.ui(move |_, st| {
+                            app.ui(move |st| {
                                 st.set_update_version(version.into());
                                 st.set_update_url(url.into());
                             });
@@ -451,298 +418,312 @@ impl App {
         });
     }
 
-    pub fn save_window(&self, ui: &MainWindow) {
-        let win = ui.window();
+    pub fn save_window(&self, width: f32, height: f32, maximized: bool) {
         let db = self.db();
-        let maximized = win.is_maximized();
         let _ = db.set("win_max", if maximized { "1" } else { "0" });
         if !maximized {
-            let size = win.size().to_logical(win.scale_factor());
-            let _ = db.set("win_w", &size.width.round().to_string());
-            let _ = db.set("win_h", &size.height.round().to_string());
+            let _ = db.set("win_w", &width.round().to_string());
+            let _ = db.set("win_h", &height.round().to_string());
         }
     }
 
-    pub fn bind(self: &Arc<Self>, ui: &MainWindow) {
-        let st = ui.global::<AppState>();
-        macro_rules! on {
-            ($name:ident, |$app:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
-                let a = self.clone();
-                st.$name(move |$($arg: $ty),*| {
-                    let $app = &a;
-                    $body
-                });
-            }};
-        }
-
-        on!(on_open_repo_dialog, |app| app.pick_repo());
-        on!(on_open_repo, |app, p: SharedString| app.open_repo(PathBuf::from(p.as_str()), true));
-        on!(on_remove_recent, |app, p: SharedString| {
-            let _ = app.db().remove_recent(&p);
-            app.push_recents();
-        });
-        on!(on_toggle_pin, |app, p: SharedString| {
-            let _ = app.db().toggle_pin(&p);
-            app.push_recents();
-        });
-        on!(on_refresh, |app| app.schedule_refresh());
-        on!(on_select_change, |app, p: SharedString, staged: bool| app.select_change(&p, staged));
-        on!(on_stage, |app, p: SharedString| app.stage(vec![p.to_string()], true));
-        on!(on_unstage, |app, p: SharedString| app.stage(vec![p.to_string()], false));
-        on!(on_stage_all, |app| app.stage_all(true));
-        on!(on_unstage_all, |app| app.stage_all(false));
-        on!(on_discard, |app, p: SharedString| app.confirm(
-            Pending::Discard(p.to_string()),
-            "Discard changes?",
-            &format!("Your unstaged edits to {p} will be permanently lost. Staged changes are kept."),
-            "Discard changes",
-            true
-        ));
-        on!(on_load_full_diff, |app| {
-            let sel = {
-                let mut s = app.st();
-                s.force_full_diff = true;
-                s.selected.clone()
-            };
-            if let Some(c) = sel {
-                app.load_file_diff(c, true);
+    /// Everything the view asks for. Runs on the UI thread and returns quickly:
+    /// slow work goes to the runtime.
+    pub fn dispatch(self: &Arc<Self>, intent: Intent) {
+        use Intent as I;
+        match intent {
+            I::OpenRepoDialog => self.pick_repo(),
+            I::OpenRepo(p) => self.open_repo(PathBuf::from(p), true),
+            I::RemoveRecent(p) => {
+                let _ = self.db().remove_recent(&p);
+                self.push_recents();
             }
-        });
-        on!(on_commit, |app| app.commit(false));
-        on!(on_amend_toggled, |app, on: bool| app.amend_toggled(on));
-        on!(on_stash, |app| app.stash());
-        on!(on_stash_pop, |app| app.stash_pop());
-        on!(on_select_commit, |app, id: SharedString| app.select_commit(id.to_string()));
-        on!(on_revert_commit, |app, id: SharedString| app.confirm(
-            Pending::Revert(id.to_string()),
-            "Revert this commit?",
-            &format!("Creates a new commit that undoes {}. History isn't rewritten.", &id[..7.min(id.len())]),
-            "Revert",
-            false
-        ));
-        on!(on_open_commit_on_github, |app, id: SharedString| {
-            if let Some(slug) = app.slug() {
-                app.open_url(&format!("https://github.com/{slug}/commit/{id}"));
+            I::TogglePin(p) => {
+                let _ = self.db().toggle_pin(&p);
+                self.push_recents();
             }
-        });
-        on!(on_load_more_commits, |app| app.load_history(false));
-        on!(on_history_filter, |app, q: SharedString| {
-            app.st().history_query = q.to_string();
-            app.push_commits();
-        });
-        on!(on_checkout, |app, name: SharedString, remote: bool| app.request_checkout(name.to_string(), remote));
-        on!(on_create_branch, |app, name: SharedString| app.create_branch(name.trim().to_string()));
-        on!(on_delete_branch, |app, name: SharedString| app.confirm(
-            Pending::DeleteBranch(name.to_string()),
-            "Delete branch?",
-            &format!("Deletes the local branch {name}. Git refuses if it has unmerged commits, so no work is lost."),
-            "Delete",
-            true
-        ));
-        on!(on_merge_branch, |app, name: SharedString| {
-            let into = app.st().summary.as_ref().map(|s| s.branch.clone()).unwrap_or_default();
-            app.confirm(
-                Pending::Merge(name.to_string()),
-                "Merge branch?",
-                &format!("Merge {name} into {into}. If there are conflicts you can resolve them in the Changes tab."),
-                "Merge",
-                false,
-            )
-        });
-        on!(on_branch_filter, |app, q: SharedString| {
-            app.st().branch_query = q.to_string();
-            app.push_branches();
-        });
-        on!(on_fetch, |app| app.fetch());
-        on!(on_pull, |app| app.pull());
-        on!(on_push, |app| app.push());
-        on!(on_cancel_op, |app| {
-            if let Some(n) = app.cancel.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                n.notify_one();
-            }
-        });
-        on!(on_show_clone, |app, url: SharedString| app.show_clone(url.to_string()));
-        on!(on_clone_url_edited, |app, url: SharedString| app.suggest_clone_dest(&url));
-        on!(on_browse_clone_dest, |app| app.browse_folder(true));
-        on!(on_browse_clone_root, |app| app.browse_folder(false));
-        on!(on_start_clone, |app| app.start_clone());
-        on!(on_gh_sign_in_cli, |app| app.gh_sign_in_cli());
-        on!(on_gh_sign_in_token, |app, t: SharedString| app.gh_sign_in_token(t.trim().to_string()));
-        on!(on_gh_sign_in_device, |app| app.gh_sign_in_device());
-        on!(on_gh_cancel_sign_in, |app| {
-            if let Some(n) = app.st().device_cancel.take() {
-                n.notify_one();
-            }
-        });
-        on!(on_gh_sign_out, |app| app.gh_sign_out());
-        on!(on_gh_switch_account, |app, login: SharedString| {
-            if !login.eq_ignore_ascii_case(&app.st().gh_login) {
-                app.gh_activate(login.to_string());
-            }
-        });
-        on!(on_gh_add_account, |app| app.ui(|_, st| {
-            st.set_gh_error("".into());
-            st.set_gh_adding_account(true);
-        }));
-        on!(on_gh_cancel_add_account, |app| {
-            if let Some(n) = app.st().device_cancel.take() {
-                n.notify_one();
-            }
-            app.ui(|_, st| st.set_gh_adding_account(false));
-        });
-        on!(on_gh_pin_account, |app, on: bool| {
-            let (root, login) = {
-                let s = app.st();
-                (s.repo.clone(), s.gh_login.clone())
-            };
-            if let Some(root) = root {
-                let key = format!("gh_account:{}", root.display());
-                let _ = if on { app.db().set(&key, &login) } else { app.db().remove_setting(&key) };
-            }
-            app.push_account_pin();
-        });
-        on!(on_gh_refresh, |app| app.gh_load(true));
-        on!(on_gh_tab_changed, |app, t: i32| {
-            app.st().gh_tab = t;
-            app.push_gh_items();
-            app.gh_load(false);
-        });
-        on!(on_gh_filter, |app, q: SharedString| {
-            app.st().gh_query = q.to_string();
-            app.push_gh_repos();
-            app.push_gh_items();
-        });
-        on!(on_gh_scope_changed, |app, this_repo: bool| {
-            app.st().gh_this_repo = this_repo;
-            app.gh_load(false);
-        });
-        on!(on_open_url, |app, u: SharedString| app.open_url(&u));
-        on!(on_open_in_explorer, |app| {
-            if let Some(r) = app.repo() {
-                let _ = open::that_detached(r);
-            }
-        });
-        on!(on_open_terminal, |app| app.open_terminal());
-        self.bind_workflow(&st);
-        on!(on_open_log, |_app| {
-            if let Some(p) = crate::log::path() {
-                reveal(p);
-            }
-        });
-        on!(on_open_file, |app, p: SharedString| app.open_file(&p));
-        on!(on_open_on_github, |app| {
-            let (slug, branch) = {
-                let s = app.st();
-                (app_slug(&s), s.summary.as_ref().filter(|x| !x.detached && !x.unborn).map(|x| x.branch.clone()))
-            };
-            if let Some(slug) = slug {
-                let url = match branch {
-                    Some(b) => format!("https://github.com/{slug}/tree/{}", encode_branch(&b)),
-                    None => format!("https://github.com/{slug}"),
+            I::Refresh => self.schedule_refresh(),
+            I::SelectChange(p, staged) => self.select_change(&p, staged),
+            I::Stage(p) => self.stage(vec![p], true),
+            I::Unstage(p) => self.stage(vec![p], false),
+            I::StageAll => self.stage_all(true),
+            I::UnstageAll => self.stage_all(false),
+            I::Discard(p) => self.confirm(
+                Pending::Discard(p.clone()),
+                "Discard changes?",
+                &format!("Your unstaged edits to {p} will be permanently lost. Staged changes are kept."),
+                "Discard changes",
+                true,
+            ),
+            I::LoadFullDiff => {
+                let sel = {
+                    let mut s = self.st();
+                    s.force_full_diff = true;
+                    s.selected.clone()
                 };
-                app.open_url(&url);
-            }
-        });
-        on!(on_create_pr, |app| app.create_pr());
-        on!(on_palette_query, |app, q: SharedString| app.palette_query(&q));
-        on!(on_palette_run, |app, id: SharedString| app.palette_run(&id));
-        on!(on_confirm_accept, |app| app.confirm_accept());
-        on!(on_set_theme, |app, m: i32| {
-            let _ = app.db().set("theme", &m.to_string());
-            app.ui(move |_, st| st.set_theme_mode(m));
-        });
-        on!(on_tab_changed, |app, t: i32| app.tab_changed(t));
-        on!(on_show_dialog, |app, name: SharedString| app.show_dialog(&name));
-        on!(on_toggle_diff_line, |app, row: i32, shift: bool| app.toggle_diff_line(row, shift));
-        on!(on_stage_hunk, |app, row: i32| app.stage_hunk(row));
-        on!(on_stage_selected_lines, |app| app.stage_selected_lines());
-        on!(on_discard_selected_lines, |app| {
-            let (key, rows) = app.picked_rows();
-            app.confirm_discard_rows(key, rows);
-        });
-        on!(on_discard_hunk, |app, row: i32| {
-            let (key, rows) = app.hunk_rows(row);
-            app.confirm_discard_rows(key, rows);
-        });
-        on!(on_clear_line_selection, |app| app.with_diff_model(|st, model| {
-            for i in 0..model.row_count() {
-                if let Some(mut r) = model.row_data(i).filter(|r| r.selected) {
-                    r.selected = false;
-                    model.set_row_data(i, r);
+                if let Some(c) = sel {
+                    self.load_file_diff(c, true);
                 }
             }
-            st.set_diff_selected_count(0);
-            st.set_diff_anchor(-1);
-        }));
-        on!(on_take_side, |app, path: SharedString, mine: bool| {
-            let rebasing = app.st().summary.as_ref().is_some_and(|s| s.state == "Rebasing");
-            let whose = match (mine, rebasing) {
-                (true, false) => "your version (the branch you're on)",
-                (true, true) => "your version (the commit being rebased)",
-                (false, false) => "the incoming version",
-                (false, true) => "the version you're rebasing onto",
-            };
-            app.confirm(
-                Pending::TakeSide { path: path.to_string(), mine },
-                if mine { "Use your version?" } else { "Use their version?" },
-                &format!(
-                    "{path} becomes {whose} and is marked resolved. Edits you made to it by hand are lost. If that side deleted the file, it's deleted."
-                ),
-                if mine { "Use mine" } else { "Use theirs" },
-                true,
-            )
-        });
-        on!(on_pull_with, |app, mode: i32| {
-            app.ui(|_, st| st.set_dialog("".into()));
-            app.pull_mode(if mode == 2 { ops::PullMode::Rebase } else { ops::PullMode::Merge });
-        });
-        on!(on_review_trust, |app| {
-            let list = app.st().untrusted.clone();
-            if list.is_empty() {
-                return;
+            I::Commit => self.commit(false),
+            I::AmendToggled(on) => self.amend_toggled(on),
+            I::Stash => self.stash(),
+            I::StashPop => self.stash_pop(),
+            I::SelectCommit(id) => self.select_commit(id),
+            I::RevertCommit(id) => self.confirm(
+                Pending::Revert(id.clone()),
+                "Revert this commit?",
+                &format!("Creates a new commit that undoes {}. History isn't rewritten.", &id[..7.min(id.len())]),
+                "Revert",
+                false,
+            ),
+            I::OpenCommitOnGitHub(id) => {
+                if let Some(slug) = self.slug() {
+                    self.open_url(&format!("https://github.com/{slug}/commit/{id}"));
+                }
             }
-            let items: String = list.iter().map(|l| format!("\n  • {l}")).collect();
-            app.confirm(
-                Pending::Trust,
-                "Trust this repository?",
-                &format!(
-                    "Its own Git settings make Git run these programs when you stage, commit, pull or push:{items}\n\nRepositories you cloned yourself rarely have these; ones you were sent as a folder or zip can. Only trust it if you know where it came from. Gitust asks again if the list changes."
-                ),
-                "Trust repository",
-                true,
-            )
-        });
-        {
-            let a = self.clone();
-            st.on_step_change(move |delta| a.step_change(delta));
-        }
-        {
-            let a = self.clone();
-            st.on_step_commit(move |delta| a.step_commit(delta));
-        }
-        on!(on_check_updates, |app| app.check_updates(true));
-        on!(on_set_update_check, |app, on: bool| {
-            let _ = app.db().set("update_check", if on { "1" } else { "0" });
-            app.ui(move |_, st| st.set_update_check(on));
-        });
-        on!(on_panel_resized, |app| {
-            if let Some(ui) = app.ui.upgrade() {
-                let st = ui.global::<AppState>();
-                let db = app.db();
-                let _ = db.set("changes_width", &st.get_changes_width().round().to_string());
-                let _ = db.set("history_width", &st.get_history_width().round().to_string());
+            I::LoadMoreCommits => self.load_history(false),
+            I::HistoryFilter(q) => {
+                self.st().history_query = q;
+                self.push_commits();
             }
-        });
+            I::Checkout(name, remote) => self.request_checkout(name, remote),
+            I::CreateBranch(name) => self.create_branch(name.trim().to_string()),
+            I::DeleteBranch(name) => self.confirm(
+                Pending::DeleteBranch(name.clone()),
+                "Delete branch?",
+                &format!(
+                    "Deletes the local branch {name}. Git refuses if it has unmerged commits, so no work is lost."
+                ),
+                "Delete",
+                true,
+            ),
+            I::MergeBranch(name) => {
+                let into = self.st().summary.as_ref().map(|s| s.branch.clone()).unwrap_or_default();
+                self.confirm(
+                    Pending::Merge(name.clone()),
+                    "Merge branch?",
+                    &format!(
+                        "Merge {name} into {into}. If there are conflicts you can resolve them in the Changes tab."
+                    ),
+                    "Merge",
+                    false,
+                )
+            }
+            I::BranchFilter(q) => {
+                self.st().branch_query = q;
+                self.push_branches();
+            }
+            I::Fetch => self.fetch(),
+            I::Pull => self.pull(),
+            I::Push => self.push(),
+            I::CancelOp => {
+                if let Some(n) = self.cancel.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    n.notify_one();
+                }
+            }
+            I::ShowClone(url) => self.show_clone(url),
+            I::CloneUrlEdited(url) => self.suggest_clone_dest(&url),
+            I::BrowseCloneDest => self.browse_folder(true),
+            I::BrowseCloneRoot => self.browse_folder(false),
+            I::StartClone => self.start_clone(),
+            I::GhSignInCli => self.gh_sign_in_cli(),
+            I::GhSignInToken(t) => self.gh_sign_in_token(t.trim().to_string()),
+            I::GhSignInDevice => self.gh_sign_in_device(),
+            I::GhCancelSignIn => {
+                if let Some(n) = self.st().device_cancel.take() {
+                    n.notify_one();
+                }
+            }
+            I::GhSignOut => self.gh_sign_out(),
+            I::GhSwitchAccount(login) => {
+                if !login.eq_ignore_ascii_case(&self.st().gh_login) {
+                    self.gh_activate(login);
+                }
+            }
+            I::GhAddAccount => self.ui(|st| {
+                st.set_gh_error("".into());
+                st.set_gh_adding_account(true);
+            }),
+            I::GhCancelAddAccount => {
+                if let Some(n) = self.st().device_cancel.take() {
+                    n.notify_one();
+                }
+                self.ui(|st| st.set_gh_adding_account(false));
+            }
+            I::GhPinAccount(on) => {
+                let (root, login) = {
+                    let s = self.st();
+                    (s.repo.clone(), s.gh_login.clone())
+                };
+                if let Some(root) = root {
+                    let key = format!("gh_account:{}", root.display());
+                    let _ = if on { self.db().set(&key, &login) } else { self.db().remove_setting(&key) };
+                }
+                self.push_account_pin();
+            }
+            I::GhRefresh => self.gh_load(true),
+            I::GhTab(t) => {
+                self.ui(move |st| st.set_gh_tab(t));
+                self.st().gh_tab = t;
+                self.push_gh_items();
+                self.gh_load(false);
+            }
+            I::GhFilter(q) => {
+                self.st().gh_query = q;
+                self.push_gh_repos();
+                self.push_gh_items();
+            }
+            I::GhScope(this_repo) => {
+                self.ui(move |st| st.set_gh_this_repo(this_repo));
+                self.st().gh_this_repo = this_repo;
+                self.gh_load(false);
+            }
+            I::OpenUrl(u) => self.open_url(&u),
+            I::OpenInExplorer => {
+                if let Some(r) = self.repo() {
+                    let _ = open::that_detached(r);
+                }
+            }
+            I::OpenTerminal => self.open_terminal(),
+            I::OpenLog => {
+                if let Some(p) = crate::log::path() {
+                    reveal(p);
+                }
+            }
+            I::OpenFile(p) => self.open_file(&p),
+            I::OpenOnGitHub => self.open_on_github(),
+            I::CreatePr => self.create_pr(),
+            I::PaletteQuery(q) => self.palette_query(&q),
+            I::PaletteRun(id) => self.palette_run(&id),
+            I::ConfirmAccept => self.confirm_accept(),
+            I::SetTheme(m) => {
+                let _ = self.db().set("theme", &m.to_string());
+                self.ui(move |st| st.set_theme_mode(m));
+            }
+            I::Tab(t) => {
+                // Without a repository only the GitHub tab has anything to show.
+                if t != 3 && !self.read(|st| st.has_repo) {
+                    return;
+                }
+                self.ui(move |st| st.set_tab(t));
+                self.tab_changed(t);
+            }
+            I::ShowDialog(name) => self.show_dialog(&name),
+            I::CloseDialog => self.ui(|st| st.set_dialog("".into())),
+            I::ToggleDiffLine(row, shift) => self.toggle_diff_line(row, shift),
+            I::StageHunk(row) => self.stage_hunk(row),
+            I::StageSelectedLines => self.stage_selected_lines(),
+            I::DiscardSelectedLines => {
+                let (key, rows) = self.picked_rows();
+                self.confirm_discard_rows(key, rows);
+            }
+            I::DiscardHunk(row) => {
+                let (key, rows) = self.hunk_rows(row);
+                self.confirm_discard_rows(key, rows);
+            }
+            I::ClearLineSelection => self.ui(|st| {
+                for r in st.diff.iter_mut() {
+                    r.selected = false;
+                }
+                st.set_diff_selected_count(0);
+                st.set_diff_anchor(-1);
+            }),
+            I::TakeSide(path, mine) => {
+                let rebasing = self.st().summary.as_ref().is_some_and(|s| s.state == "Rebasing");
+                let whose = match (mine, rebasing) {
+                    (true, false) => "your version (the branch you're on)",
+                    (true, true) => "your version (the commit being rebased)",
+                    (false, false) => "the incoming version",
+                    (false, true) => "the version you're rebasing onto",
+                };
+                self.confirm(
+                    Pending::TakeSide { path: path.clone(), mine },
+                    if mine { "Use your version?" } else { "Use their version?" },
+                    &format!(
+                        "{path} becomes {whose} and is marked resolved. Edits you made to it by hand are lost. If that side deleted the file, it's deleted."
+                    ),
+                    if mine { "Use mine" } else { "Use theirs" },
+                    true,
+                )
+            }
+            I::PullWith(mode) => {
+                self.ui(|st| st.set_dialog("".into()));
+                self.pull_mode(if mode == 2 { ops::PullMode::Rebase } else { ops::PullMode::Merge });
+            }
+            I::ReviewTrust => {
+                let list = self.st().untrusted.clone();
+                if list.is_empty() {
+                    return;
+                }
+                let items: String = list.iter().map(|l| format!("\n  • {l}")).collect();
+                self.confirm(
+                    Pending::Trust,
+                    "Trust this repository?",
+                    &format!(
+                        "Its own Git settings make Git run these programs when you stage, commit, pull or push:{items}\n\nRepositories you cloned yourself rarely have these; ones you were sent as a folder or zip can. Only trust it if you know where it came from. Gitust asks again if the list changes."
+                    ),
+                    "Trust repository",
+                    true,
+                )
+            }
+            I::PanelResized => {
+                let (changes, history) = self.read(|st| (st.changes_width, st.history_width));
+                let db = self.db();
+                let _ = db.set("changes_width", &changes.round().to_string());
+                let _ = db.set("history_width", &history.round().to_string());
+            }
+            I::CheckUpdates => self.check_updates(true),
+            I::SetUpdateCheck(on) => {
+                let _ = self.db().set("update_check", if on { "1" } else { "0" });
+                self.ui(move |st| st.set_update_check(on));
+            }
+            // history editing (workflow.rs)
+            I::AbortOperation => self.abort_operation(),
+            I::ContinueOperation => self.continue_operation(),
+            I::CherryPick(id) => self.cherry_pick(id),
+            I::CreateTag(id) => self.create_tag(id),
+            I::UndoCommit => self.undo_commit(),
+            I::RenameBranch(name) => self.rename_branch(name),
+            I::DeleteTag(name) => self.confirm(
+                Pending::DeleteTag(name.clone()),
+                "Delete tag?",
+                &format!("Deletes the local tag {name}. If it was pushed, it stays on the remote."),
+                "Delete tag",
+                true,
+            ),
+            I::PushTag(name) => self.push_tag(name),
+            I::ShowStashes => self.load_stashes(true),
+            I::StashApply(index) => self.stash_at(index as usize, ops::StashAction::Apply),
+            I::StashPopAt(index) => self.stash_at(index as usize, ops::StashAction::Pop),
+            I::StashDrop(index) => self.confirm(
+                Pending::DropStash(index as usize),
+                "Drop this stash?",
+                "The stashed changes are deleted for good.",
+                "Drop stash",
+                true,
+            ),
+            I::InputAccept => self.input_accept(),
+            I::SubmitPr => {
+                let (title, body, base, draft) = self
+                    .read(|st| (st.pr_title.to_string(), st.pr_body.to_string(), st.pr_base.to_string(), st.pr_draft));
+                self.submit_pr(title, body, base, draft)
+            }
+        }
+    }
 
-        // Persist geometry when the window closes.
-        let a = self.clone();
-        let weak = ui.as_weak();
-        ui.window().on_close_requested(move || {
-            if let Some(ui) = weak.upgrade() {
-                a.save_window(&ui);
-            }
-            slint::CloseRequestResponse::HideWindow
-        });
+    pub(super) fn open_on_github(self: &Arc<Self>) {
+        let (slug, branch) = {
+            let s = self.st();
+            (app_slug(&s), s.summary.as_ref().filter(|x| !x.detached && !x.unborn).map(|x| x.branch.clone()))
+        };
+        if let Some(slug) = slug {
+            let url = match branch {
+                Some(b) => format!("https://github.com/{slug}/tree/{}", encode_branch(&b)),
+                None => format!("https://github.com/{slug}"),
+            };
+            self.open_url(&url);
+        }
     }
 
     fn slug(&self) -> Option<String> {
@@ -759,7 +740,7 @@ impl App {
                 }
                 self.st().palette_mode = if name == "palette" { PaletteMode::All } else { PaletteMode::Branches };
                 self.palette_query("");
-                self.ui(|_, st| {
+                self.ui(|st| {
                     st.set_palette_index(0);
                     st.set_dialog("palette".into());
                 });
@@ -768,14 +749,14 @@ impl App {
                 if self.repo().is_none() {
                     return;
                 }
-                self.ui(|_, st| {
+                self.ui(|st| {
                     st.set_new_branch_name("".into());
                     st.set_dialog("new-branch".into());
                 });
             }
             other => {
                 let other = other.to_string();
-                self.ui(move |_, st| st.set_dialog(other.into()));
+                self.ui(move |st| st.set_dialog(other.into()));
             }
         }
     }
@@ -783,7 +764,7 @@ impl App {
     fn confirm(self: &Arc<Self>, pending: Pending, title: &str, text: &str, button: &str, danger: bool) {
         self.st().pending = Some(pending);
         let (title, text, button) = (title.to_string(), text.to_string(), button.to_string());
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_confirm_title(title.into());
             st.set_confirm_text(text.into());
             st.set_confirm_button(button.into());
@@ -794,7 +775,7 @@ impl App {
 
     fn confirm_accept(self: &Arc<Self>) {
         let pending = self.st().pending.take();
-        self.ui(|_, st| st.set_dialog("".into()));
+        self.ui(|st| st.set_dialog("".into()));
         match pending {
             Some(Pending::Discard(p)) => self.discard(p),
             Some(Pending::DeleteBranch(b)) => {
@@ -821,7 +802,7 @@ impl App {
                 if let Some(root) = root {
                     let _ = self.db().set(&format!("trust:{}", root.display()), &trust_token(&list));
                 }
-                self.ui(|_, st| st.set_untrusted_summary("".into()));
+                self.ui(|st| st.set_untrusted_summary("".into()));
                 self.info("Repository trusted");
             }
             Some(Pending::DiscardLines { key, rows }) => self.discard_rows(key, rows),
@@ -875,11 +856,13 @@ mod actions;
 mod changes;
 mod history;
 mod hub;
+mod intent;
 mod palette;
 mod remote;
 mod repo;
 mod workflow;
 
+pub use self::intent::Intent;
 #[allow(unused_imports)]
 use self::{changes::*, history::*, palette::*, remote::*, repo::*};
 

@@ -7,7 +7,7 @@ impl App {
         if !url.is_empty() {
             self.suggest_clone_dest(&url);
         }
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             if !url.is_empty() {
                 st.set_clone_url(url.into());
             }
@@ -18,7 +18,7 @@ impl App {
     pub(super) fn suggest_clone_dest(self: &Arc<Self>, url: &str) {
         let root = self.st().clone_root.clone();
         let dest = util::repo_name_from_url(&util::expand_clone_url(url)).map(|n| root.join(n).display().to_string());
-        self.ui(move |_, st| st.set_clone_dest(dest.unwrap_or_default().into()));
+        self.ui(move |st| st.set_clone_dest(dest.unwrap_or_default().into()));
     }
 
     pub(super) fn browse_folder(self: &Arc<Self>, for_clone: bool) {
@@ -33,38 +33,27 @@ impl App {
             let Some(dir) = picked else { return };
             let dir = dir.path().to_path_buf();
             if for_clone {
-                let url = {
-                    let w = app.ui.clone();
-                    let (tx, rx) = tokio::sync::oneshot::channel();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        let v =
-                            w.upgrade().map(|u| u.global::<AppState>().get_clone_url().to_string()).unwrap_or_default();
-                        let _ = tx.send(v);
-                    });
-                    rx.await.unwrap_or_default()
-                };
+                let url = app.read(|st| st.clone_url.to_string());
                 let name = util::repo_name_from_url(&util::expand_clone_url(&url));
                 let dest = match name {
                     Some(n) if dir.file_name().is_none_or(|f| f.to_string_lossy() != n) => dir.join(n),
                     _ => dir,
                 };
-                app.ui(move |_, st| st.set_clone_dest(dest.display().to_string().into()));
+                app.ui(move |st| st.set_clone_dest(dest.display().to_string().into()));
             } else {
                 let _ = app.db().set("clone_root", &dir.display().to_string());
                 app.st().clone_root = dir.clone();
-                app.ui(move |_, st| st.set_clone_root(dir.display().to_string().into()));
+                app.ui(move |st| st.set_clone_root(dir.display().to_string().into()));
             }
         });
     }
 
     pub(super) fn start_clone(self: &Arc<Self>) {
-        let w = self.ui.clone();
         let app = self.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w.upgrade() else { return };
-            let st = ui.global::<AppState>();
-            let url = util::expand_clone_url(&st.get_clone_url());
-            let dest = PathBuf::from(st.get_clone_dest().trim());
+        let (url, dest) = self.read(|st| (st.clone_url.to_string(), st.clone_dest.trim().to_string()));
+        let url = util::expand_clone_url(&url);
+        let dest = PathBuf::from(dest);
+        {
             if url.is_empty() || dest.as_os_str().is_empty() {
                 return;
             }
@@ -76,7 +65,7 @@ impl App {
                 app.info(format!("{} already exists and isn't empty", dest.display()));
                 return;
             }
-            st.set_dialog("".into());
+            app.ui(|st| st.set_dialog("".into()));
             app.op("Cloning", false, false, move |app, _, opts| async move {
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent)?;
@@ -94,7 +83,7 @@ impl App {
                 app.st().gh_loaded.remove("repos");
                 Ok(Some(format!("Cloned into {d}")))
             });
-        });
+        }
     }
 
     // ───────────────────────── external apps ─────────────────────────
@@ -149,7 +138,7 @@ impl App {
                 app.info(format!("{branch} is the default branch; switch to a feature branch to open a pull request"));
                 return;
             }
-            app.ui(move |_, st| {
+            app.ui(move |st| {
                 st.set_pr_title(summary.into());
                 st.set_pr_body("".into());
                 st.set_pr_base(base.into());
@@ -170,16 +159,16 @@ impl App {
             self.info("Give the pull request a title");
             return;
         }
-        self.ui(|_, st| st.set_dialog("".into()));
+        self.ui(|st| st.set_dialog("".into()));
         let app = self.clone();
         self.spawn(async move {
-            app.ui(|_, st| {
+            app.ui(|st| {
                 st.set_busy(true);
                 st.set_busy_text("Creating pull request…".into());
                 st.set_busy_cancellable(false);
             });
             let res = github::create_pr(&client, &slug, &branch, base.trim(), title.trim(), &body, draft).await;
-            app.ui(|_, st| st.set_busy(false));
+            app.ui(|st| st.set_busy(false));
             match res {
                 Ok(url) => {
                     app.info(format!("Pull request created: {url}"));
@@ -203,7 +192,7 @@ impl App {
             )
         };
         let (Some(client), Some(slug), Some(branch)) = (client, slug, branch) else {
-            self.ui(|_, st| {
+            self.ui(|st| {
                 st.set_branch_pr_label("".into());
                 st.set_branch_pr_url("".into());
             });
@@ -216,7 +205,7 @@ impl App {
                 Some(pr) => (format!("PR #{}{}", pr.number, if pr.draft { " (draft)" } else { "" }), pr.url, pr.checks),
                 None => (String::new(), String::new(), String::new()),
             };
-            app.ui(move |_, st| {
+            app.ui(move |st| {
                 st.set_branch_pr_label(label.into());
                 st.set_branch_pr_url(url.into());
                 st.set_branch_pr_checks(checks.into());

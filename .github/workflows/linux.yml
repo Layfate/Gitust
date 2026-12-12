@@ -9,7 +9,6 @@ on:
     branches: [main]
     paths: &paths
       - "src/**"
-      - "ui/**"
       - "assets/**"
       - "scripts/appimage/**"
       - "build.rs"
@@ -43,7 +42,9 @@ jobs:
           dnf -y -q install epel-release
           dnf -y -q install git gcc make binutils patchelf jq findutils file desktop-file-utils \
             libxcb libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11 \
-            libwayland-client libwayland-cursor
+            libwayland-client libwayland-cursor \
+            libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel wayland-devel \
+            fontconfig-devel freetype-devel vulkan-loader dejavu-sans-fonts dejavu-sans-mono-fonts
 
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

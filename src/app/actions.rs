@@ -39,7 +39,7 @@ impl App {
                 let a = app.clone();
                 opts.cancel = Some(cancel);
                 opts.progress = Some(Arc::new(move |line: &str| a.progress(line)));
-                app.ui(move |_, st| {
+                app.ui(move |st| {
                     st.set_busy(true);
                     st.set_busy_text(format!("{label}…").into());
                     st.set_busy_progress(-1.0);
@@ -49,7 +49,7 @@ impl App {
             let result = f(app.clone(), root, opts).await;
             if !quiet {
                 *app.cancel.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                app.ui(|_, st| {
+                app.ui(|st| {
                     st.set_busy(false);
                     st.set_busy_progress(-1.0);
                 });
@@ -71,7 +71,7 @@ impl App {
         if text.is_empty() {
             return;
         }
-        self.ui(move |_, st| {
+        self.ui(move |st| {
             st.set_busy_text(text.into());
             st.set_busy_progress(pct.unwrap_or(-1.0));
         });
@@ -141,7 +141,7 @@ impl App {
             } else {
                 None
             };
-            app.ui(move |_, st| {
+            app.ui(move |st| {
                 st.set_amend(on);
                 // Prefill the previous message only if the user hasn't typed one.
                 if let Some(m) = msg
@@ -157,16 +157,12 @@ impl App {
     }
 
     pub(super) fn commit(self: &Arc<Self>, confirmed_amend: bool) {
+        // The draft as typed (the view writes it into the state).
+        let (summary, body, amend, busy) = self
+            .read(|st| (st.commit_summary.trim().to_string(), st.commit_body.trim().to_string(), st.amend, st.busy));
         let app = self.clone();
-        // Read the draft on the UI thread, then hop to the runtime.
-        let w = self.ui.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = w.upgrade() else { return };
-            let st = ui.global::<AppState>();
-            let summary = st.get_commit_summary().trim().to_string();
-            let body = st.get_commit_body().trim().to_string();
-            let amend = st.get_amend();
-            if st.get_busy() {
+        {
+            if busy {
                 return;
             }
             if summary.is_empty() {
@@ -204,7 +200,7 @@ impl App {
             app.op("Committing", false, true, move |app, root, opts| async move {
                 let root = root.ok_or_else(|| anyhow!("No repository"))?;
                 let sha = ops::commit(&root, message, amend, opts).await?;
-                app.ui(|_, st| {
+                app.ui(|st| {
                     st.set_commit_summary("".into());
                     st.set_commit_body("".into());
                     st.set_amend(false);
@@ -213,7 +209,7 @@ impl App {
                 app.load_branches();
                 Ok(Some(if amend { format!("Amended {sha}") } else { format!("Committed {sha}") }))
             });
-        });
+        }
     }
 
     pub(super) fn stash(self: &Arc<Self>) {
@@ -259,7 +255,7 @@ impl App {
             let out = match res {
                 Err(e) if mode == ops::PullMode::Default && ops::is_divergence(&e) => {
                     app.st().last_fetch.insert(root, util::now());
-                    app.ui(|_, st| st.set_dialog("pull-diverged".into()));
+                    app.ui(|st| st.set_dialog("pull-diverged".into()));
                     return Ok(Some("Branches diverged — choose merge or rebase".into()));
                 }
                 r => r?,
@@ -355,7 +351,7 @@ impl App {
             self.info(format!("A branch named {name} already exists"));
             return;
         }
-        self.ui(|_, st| st.set_dialog("".into()));
+        self.ui(|st| st.set_dialog("".into()));
         self.op("Creating branch", false, true, move |app, root, opts| async move {
             git_ok(root.as_deref(), &["switch", "-c", &name], opts).await?;
             app.load_branches();
