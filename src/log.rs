@@ -29,6 +29,18 @@ pub fn init(dir: &Path) {
     let _ = PATH.set(path);
     let _ = LOG.set(Mutex::new(file));
 
+    // Libraries (GPUI and its renderers among them) report problems through
+    // the `log` crate: keep their warnings and errors, or more with
+    // GITUST_LOG=info|debug.
+    let level = match std::env::var("GITUST_LOG").ok().as_deref() {
+        Some("debug") => ::log::LevelFilter::Debug,
+        Some("info") => ::log::LevelFilter::Info,
+        _ => ::log::LevelFilter::Warn,
+    };
+    if ::log::set_logger(&Bridge).is_ok() {
+        ::log::set_max_level(level);
+    }
+
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
@@ -44,6 +56,28 @@ pub fn info(msg: &str) {
 
 pub fn error(msg: &str) {
     write("ERROR", msg);
+}
+
+/// Forwards other crates' `log` records to this file.
+struct Bridge;
+
+impl ::log::Log for Bridge {
+    fn enabled(&self, m: &::log::Metadata) -> bool {
+        m.level() <= ::log::max_level()
+    }
+
+    fn log(&self, r: &::log::Record) {
+        if self.enabled(r.metadata()) {
+            let level = match r.level() {
+                ::log::Level::Error => "ERROR",
+                ::log::Level::Warn => "WARN",
+                _ => "INFO",
+            };
+            write(level, &format!("{}: {}", r.target(), r.args()));
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 fn write(level: &str, msg: &str) {

@@ -39,6 +39,7 @@ gpui-component = "=0.13.0"
 gpui-kit-assets = "=0.13.0"
 http = "1"
 keyring = "4.2.0"
+log = "0.4.35"
 notify-debouncer-mini = { version = "0.7.0", default-features = false }
 octocrab = { version = "0.55.4", default-features = false, features = ["default-client", "follow-redirect", "retry", "rustls", "rustls-ring", "timeout"] }
 open = "5.4.5"

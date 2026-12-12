@@ -1946,6 +1946,7 @@ dependencies = [
  "keyring",
  "libc",
  "libz-sys",
+ "log",
  "notify-debouncer-mini",
  "octocrab",
  "open",
