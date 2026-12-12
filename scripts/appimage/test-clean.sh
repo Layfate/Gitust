@@ -4,6 +4,8 @@
 # its window on the host's Xvfb display. The one thing added is a Vulkan
 # driver (Mesa's software one), which GPUI needs to draw and every desktop
 # has; it brings libX11 and libxcb along, but not libxkbcommon(-x11).
+# AlmaLinux 8's Mesa has no software Vulkan driver that works, so there the
+# test checks Gitust gets as far as the GPU and reports it has none, cleanly.
 #
 # It passes when Gitust reports a visible window (GITUST_SMOKE_TEST), exits
 # cleanly, and its log has no panic and shows the offline update check was
@@ -33,7 +35,9 @@ home=$(mktemp -d)
 chmod 777 "$home"
 docker pull -q "$image"
 echo "== $image: $(docker run --rm "$image" sh -c '(ldd --version 2>&1 || true) | head -n 1')"
+gpu=yes
 case "$image" in
+  almalinux:8) gpu=no; setup="true" ;;
   almalinux*|fedora*) setup="dnf install -y -q vulkan-loader mesa-vulkan-drivers" ;;
   debian*|ubuntu*) setup="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers" ;;
   archlinux*) setup="pacman -Sy --noconfirm --needed vulkan-icd-loader vulkan-swrast" ;;
@@ -69,7 +73,12 @@ if [ "$status" -ne 0 ]; then
     | grep -E 'find library=|trying file=|calling init:|error|cannot' | grep -iE 'x11|xcb|xau|error|cannot' | tail -n 60 || true
   exit 1
 fi
-grep -q 'window visible = true' "$out/$name-stdout.txt" || { echo "error: no visible window" >&2; exit 1; }
+if [ "$gpu" = yes ]; then
+  grep -q 'window visible = true' "$out/$name-stdout.txt" || { echo "error: no visible window" >&2; exit 1; }
+else
+  grep -qE "couldn't open the window: .*(No GPU adapters|Failed to create surface)" "$log" \
+    || { echo "error: expected Gitust to report that there's no GPU" >&2; exit 1; }
+fi
 if grep -q '\[PANIC\]' "$log"; then echo "error: Gitust panicked" >&2; exit 1; fi
 grep -q 'update check skipped' "$log" || { echo "error: no sign the offline update check was handled" >&2; exit 1; }
 echo "PASS: $image"
