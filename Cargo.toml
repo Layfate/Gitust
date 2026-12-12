@@ -53,9 +53,10 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "process", 
 [target.'cfg(target_os = "linux")'.dependencies]
 # dlopen for the AppImage's bundled window system libraries (src/linux.rs).
 libc = "0.2.191"
-# GPUI's Wayland client, loaded with dlopen like the other window system
+# GPUI's Wayland and X11 clients, loaded with dlopen like the other window system
 # libraries, so the binary still starts on X11-only systems (AppImage check).
 wayland-backend = { version = "0.3.17", features = ["dlopen"] }
+x11rb = { version = "0.13.2", features = ["dl-libxcb"] }
 # libgit2's zlib built in, even when the build machine has zlib headers
 # (the Linux build installs them for GPUI's font libraries).
 libz-sys = { version = "1.1.33", features = ["static"] }
