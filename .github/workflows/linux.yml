@@ -42,7 +42,7 @@ jobs:
           dnf -y -q install epel-release dnf-plugins-core
           # libxkbcommon-x11-devel lives in PowerTools on EL8.
           dnf config-manager --set-enabled powertools
-          dnf -y -q install git gcc make binutils patchelf jq findutils file desktop-file-utils \
+          dnf -y -q install git gcc gcc-c++ make binutils patchelf jq findutils file desktop-file-utils \
             libxcb libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11 \
             libwayland-client libwayland-cursor \
             pkgconf-pkg-config libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel wayland-devel \
