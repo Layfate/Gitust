@@ -7,7 +7,8 @@
 # Stricter than the catalog in three ways: libxkbcommon-x11 is removed from
 # the system first (the library missing AppImages most often crash on), the
 # app must still be running after the screenshot, and its log must show that
-# the failed update check was handled and nothing panicked.
+# the failed update check was handled and nothing panicked. Two differences
+# GPUI needs: a Vulkan driver (Mesa's software one) and no Composite on Xvfb.
 #
 # Usage: scripts/appimage/test-catalog.sh Gitust-x.y.z-x86_64.AppImage [OUT_DIR]
 # For an Ubuntu 22.04 GitHub runner (the catalog's own test system); uses sudo.
@@ -77,7 +78,9 @@ touch "$HOME/.local/share/appimagekit/no_desktopintegration"
 
 echo "== Launch: firejail --net=none, no arguments"
 export DISPLAY=:99
-Xvfb :99 -screen 0 800x600x24 >/dev/null 2>&1 &
+# The catalog's display, minus Composite: on its 32-bit visual Mesa's software
+# Vulkan leaves the window black.
+Xvfb :99 -screen 0 800x600x24 -extension Composite >/dev/null 2>&1 &
 xvfb=$!
 sleep 2
 mkdir -p "$HOME/.icewm"
