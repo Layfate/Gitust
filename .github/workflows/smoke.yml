@@ -31,7 +31,7 @@ jobs:
 
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan1 mesa-vulkan-drivers xvfb imagemagick libxkbcommon-x11-0
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan1 mesa-vulkan-drivers xvfb imagemagick xdotool libxkbcommon-x11-0
 
       - name: Build
         run: cargo build --release --locked
@@ -40,9 +40,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           export GITUST_DATA_DIR="$RUNNER_TEMP/data"
+          # The GPUI window is 32-bit deep and the Xvfb root 24-bit, so a root
+          # capture would leave it black: capture the window itself.
           xvfb-run -s "-screen 0 1280x800x24" bash -c '
             ./target/release/gitust . > out.txt 2>&1 & pid=$!
-            sleep 5; import -window root screenshot.png
+            sleep 5; import -window "$(xdotool search --onlyvisible --name Gitust | head -n 1)" screenshot.png
             wait $pid'
           cat out.txt
           cat "$GITUST_DATA_DIR/gitust.log" || true

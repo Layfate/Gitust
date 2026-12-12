@@ -35,7 +35,10 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   "$image" /opt/Gitust.AppImage >"$out/$name-stdout.txt" 2>&1 &
 app=$!
 sleep 7
-import -window root "$out/$name.png" || true
+# GPUI's window is 32-bit deep and the root 24-bit, so a root capture leaves
+# it black: capture the window itself.
+win=$(xdotool search --onlyvisible --name Gitust 2>/dev/null | head -n 1 || true)
+import -window "${win:-root}" "$out/$name.png" || true
 status=0
 wait "$app" || status=$?
 log="$home/.local/share/Gitust/gitust.log"
