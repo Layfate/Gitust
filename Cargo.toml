@@ -34,7 +34,7 @@ git2 = { version = "0.21.0", default-features = false, features = ["vendored-lib
 # The UI: GPUI (Zed's GPU-accelerated framework) and GPUI Component. GPUI is
 # pre-1.0, so these stay pinned to the exact release gpui-component was built against.
 gpui = { package = "gpui-pre", version = "=0.3.16" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "x11", "wayland"] }
 gpui-component = "=0.13.0"
 gpui-kit-assets = "=0.13.0"
 http = "1"
