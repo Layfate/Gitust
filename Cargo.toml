@@ -86,3 +86,10 @@ opt-level = 3
 # Fast debug builds while keeping dependencies optimised (git2/sqlite/gpui are hot paths).
 [profile.dev.package."*"]
 opt-level = 2
+
+# GPUI's keyboard library, changed to load libxkbcommon and libxkbcommon-x11
+# with dlopen instead of linking them (vendor/xkbcommon/src/dl.rs), so the
+# Linux binary links only the C library and the AppImage can bring its own
+# copies for systems without them (src/linux.rs).
+[patch.crates-io]
+xkbcommon = { path = "vendor/xkbcommon" }
