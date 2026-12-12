@@ -39,11 +39,13 @@ jobs:
     steps:
       - name: Build tools, and the window system libraries the AppImage bundles
         run: |
-          dnf -y -q install epel-release
+          dnf -y -q install epel-release dnf-plugins-core
+          # libxkbcommon-x11-devel lives in PowerTools on EL8.
+          dnf config-manager --set-enabled powertools
           dnf -y -q install git gcc make binutils patchelf jq findutils file desktop-file-utils \
             libxcb libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11 \
             libwayland-client libwayland-cursor \
-            libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel wayland-devel \
+            pkgconf-pkg-config libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel wayland-devel \
             fontconfig-devel freetype-devel vulkan-loader dejavu-sans-fonts dejavu-sans-mono-fonts
 
       - uses: actions/checkout@v7
