@@ -2,7 +2,7 @@
 Type=Application
 Name=Gitust
 GenericName=Git client
-Comment=A tiny, native Git & GitHub client
+Comment=A fast, native Git & GitHub client
 Exec=gitust %F
 Icon=gitust
 Terminal=false

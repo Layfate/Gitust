@@ -2,7 +2,7 @@
 name = "gitust"
 version = "0.2.1"
 edition = "2024"
-description = "A tiny, performant, 100% native Git & GitHub desktop client"
+description = "A fast, GPU-accelerated, 100% native Git & GitHub desktop client"
 keywords = ["git", "github", "desktop", "gpui", "gui"]
 categories = ["development-tools", "gui"]
 rust-version = "1.88"

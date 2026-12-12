@@ -560,7 +560,7 @@ impl MainView {
                                 .text_color(p.fg)
                                 .child(format!("Gitust {}", st.version)),
                         )
-                        .child(div().text_color(p.muted).child("A tiny, native Git & GitHub client written in Rust.")),
+                        .child(div().text_color(p.muted).child("A fast, native Git & GitHub client written in Rust.")),
                 ),
             )
             .child(
