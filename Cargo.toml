@@ -30,7 +30,7 @@ dirs = "7.0.0"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 # Local reads/index only. Network ops go through the Git CLI so users keep
 # their credential helpers and SSH agents; no TLS/SSH stack needed here.
-git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.22.0", default-features = false, features = ["vendored-libgit2"] }
 # The UI: GPUI (Zed's GPU-accelerated framework) and GPUI Component. GPUI is
 # pre-1.0, so these stay pinned to the exact release gpui-component was built against.
 gpui = { package = "gpui-pre", version = "=0.3.16" }
